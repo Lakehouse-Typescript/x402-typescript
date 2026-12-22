@@ -1,0 +1,19 @@
+{
+  "name": "x402-typescript-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run check",
+    "verify:exports": "node scripts/verify-exports.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.0"
+  }
+}

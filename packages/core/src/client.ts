@@ -1,0 +1,122 @@
+import { PaymentError } from "./errors.js";
+import { LegacyNetworks, legacyResource, normalizeLegacyRequirements, toLegacyPayment } from "./legacy.js";
+import { MechanismRegistry } from "./registry.js";
+import { canonical, compareAmounts, isObject, isPaymentAmount, parseRequired } from "./validation.js";
+import type {
+  CreateContext, JsonObject, Mechanism, PaymentMessage, PaymentPayload, PaymentRequired, RequiredMessage, ResourceInfo, Settlement,
+} from "./types.js";
+
+export type PaymentPolicy = (context: Readonly<CreateContext>) => boolean | Promise<boolean>;
+
+export interface ClientOptions {
+  policy: PaymentPolicy;
+  legacyNetworks?: LegacyNetworks;
+  onCreated?: (payment: PaymentMessage) => void | Promise<void>;
+  enrichExtensions?: (extensions: JsonObject, context: CreateContext) => JsonObject | Promise<JsonObject>;
+  combineExtensions?: (original: JsonObject, additions: JsonObject) => JsonObject;
+  onReceiptError?: (error: unknown, payment: PaymentPayload, settlement: Settlement) => void | Promise<void>;
+}
+
+export function mergeExtensions(original: JsonObject, additions: JsonObject): JsonObject {
+  const result = { ...original };
+  for (const [key, value] of Object.entries(additions)) {
+    if (!Object.hasOwn(original, key)) {
+      Object.defineProperty(result, key, { value, enumerable: true, writable: true, configurable: true });
+    } else if (isObject(original[key]) && isObject(value)) {
+      result[key] = mergeExtensions(original[key], value);
+    } else if (canonical(original[key]) !== canonical(value)) {
+      throw new PaymentError("extension_declaration_changed");
+    }
+  }
+  return result;
+}
+
+export class PaymentClient {
+  readonly registry = new MechanismRegistry();
+  private readonly networks: LegacyNetworks;
+
+  constructor(private readonly options: ClientOptions) {
+    this.networks = options.legacyNetworks ?? new LegacyNetworks();
+  }
+
+  register(mechanism: Mechanism): this {
+    this.registry.register(mechanism);
+    return this;
+  }
+
+  async acceptSettlement(payment: PaymentMessage, settlement: Settlement): Promise<boolean> {
+    if (payment.x402Version !== 2) return true;
+    try {
+      const { mechanism } = this.registry.resolve(payment.accepted);
+      await mechanism.acceptSettlement?.(payment, settlement);
+      return true;
+    } catch (error) {
+      await this.options.onReceiptError?.(error, payment, settlement);
+      return false;
+    }
+  }
+
+  async create(input: RequiredMessage | unknown): Promise<PaymentMessage> {
+    const required = parseRequired(input);
+    const candidates: { context: CreateContext; mechanism: Mechanism }[] = [];
+    for (const item of required.accepts) {
+      try {
+        const requirements = required.x402Version === 1
+          ? normalizeLegacyRequirements(item as typeof required.accepts[number] & { maxAmountRequired: string; resource: string; description: string }, this.networks)
+          : item as PaymentRequired["accepts"][number];
+        const resource: ResourceInfo = required.x402Version === 1
+          ? legacyResource(item as typeof required.accepts[number] & { maxAmountRequired: string; resource: string; description: string })
+          : required.resource;
+        const { mechanism, context } = this.registry.resolve(requirements);
+        if (!mechanism.create) continue;
+        candidates.push({
+          mechanism,
+          context: {
+            ...context,
+            resource,
+            version: required.x402Version,
+            ...(required.x402Version === 2 && required.extensions !== undefined ? { extensions: required.extensions } : {}),
+          },
+        });
+      } catch (error) {
+        if (!(error instanceof PaymentError)) throw error;
+      }
+    }
+    candidates.sort((a, b) => Number(a.context.flow !== "authorization") - Number(b.context.flow !== "authorization"));
+    for (const { context, mechanism } of candidates) {
+      if (!await this.options.policy(context)) continue;
+      const created = await mechanism.create!(context);
+      let extensions = mergeExtensions(context.extensions ?? {}, created.extensions ?? {});
+      if (this.options.enrichExtensions) {
+        const additions = await this.options.enrichExtensions(structuredClone(extensions), context);
+        extensions = (this.options.combineExtensions ?? mergeExtensions)(extensions, additions);
+      }
+      const payment: PaymentPayload = {
+        x402Version: 2,
+        resource: context.resource,
+        accepted: context.requirements,
+        payload: created.payload,
+        ...(Object.keys(extensions).length ? { extensions } : {}),
+      };
+      const result = required.x402Version === 1 ? toLegacyPayment(payment, this.networks) : payment;
+      await this.options.onCreated?.(result);
+      return result;
+    }
+    throw new PaymentError("no_acceptable_payment");
+  }
+}
+
+export interface SpendLimit {
+  network: string;
+  asset: string;
+  maximum: string;
+}
+
+export function spendLimits(limits: readonly SpendLimit[]): PaymentPolicy {
+  const caps = limits.map((limit) => {
+    if (!isPaymentAmount(limit.maximum, limit.network, limit.asset)) throw new PaymentError("invalid_spend_limit");
+    return { ...limit };
+  });
+  return ({ requirements }) => caps.some((cap) =>
+    cap.network === requirements.network && cap.asset === requirements.asset && compareAmounts(requirements.amount, cap.maximum) <= 0);
+}

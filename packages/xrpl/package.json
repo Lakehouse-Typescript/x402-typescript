@@ -1,0 +1,44 @@
+{
+  "name": "@x402-typescript/xrpl",
+  "version": "0.1.0",
+  "description": "XRPL exact and upto payment mechanisms",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./file-store": {
+      "import": {
+        "types": "./dist/esm/file-store.d.ts",
+        "default": "./dist/esm/file-store.js"
+      },
+      "require": {
+        "types": "./dist/cjs/file-store.d.ts",
+        "default": "./dist/cjs/file-store.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "dependencies": {
+    "@x402-typescript/core": ">=0.1.0",
+    "xrpl": ">=6.0.0"
+  }
+}
