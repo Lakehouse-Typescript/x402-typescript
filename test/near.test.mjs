@@ -5,8 +5,8 @@ import { actionCreators, DelegateAction, encodeDelegateAction, encodeSignedDeleg
   decodeSignedTransaction, encodeTransaction } from "@near-js/transactions";
 import { baseEncode } from "@near-js/utils";
 import { createHash } from "node:crypto";
-import { PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
-import { nearExact, nearKeyPairSigner, NearRpcError, NearRpc } from "@x402-typescript/near";
+import { PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { nearExact, nearKeyPairSigner, NearRpcError, NearRpc } from "x402-typescript/near";
 
 const hash = (bytes) => Uint8Array.from(createHash("sha256").update(bytes).digest());
 const b64 = (bytes) => Buffer.from(bytes).toString("base64");

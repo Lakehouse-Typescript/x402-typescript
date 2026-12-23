@@ -4,16 +4,16 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import bs58 from "bs58";
 import { privateKeyToAccount } from "viem/accounts";
 import { createSiweMessage } from "viem/siwe";
-import { PaymentClient, PaymentError, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { encodeHeader, httpRequestHash, verifyHttpChallenge } from "@x402-typescript/http";
-import { mcpRequestHash } from "@x402-typescript/mcp";
+import { PaymentClient, PaymentError, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { encodeHeader, httpRequestHash, verifyHttpChallenge } from "x402-typescript/http";
+import { mcpRequestHash } from "x402-typescript/mcp";
 import {
   DiscoveryCatalog, MemoryIdempotencyStore, MemorySignInStore, appendBuilderCode, authHints, authMethodsFor,
   bazaarExtension, builderClient, builderCode, builderSuffix, contentDigest, identifierClient, isValidIconUrl,
   isValidRouteTemplate, mergeBuilderCodes, offerReceipt, parseBuilderSuffix, paymentIdentifier, readHttpSignatures, sanitizeTags,
   signEip712Artifact, signHttpMessage, signInChallenge, signInMessage, signInProof, signJwsArtifact, validateDiscovery,
   validateExtensions, verifyArtifact, verifyHttpMessage, verifySignIn, withPaymentIdempotency,
-} from "@x402-typescript/extensions";
+} from "x402-typescript/extensions";
 
 const terms = { scheme: "exact", network: "eip155:1", asset: "token", payTo: "merchant", amount: "10", maxTimeoutSeconds: 60 };
 const required = { x402Version: 2, resource: { url: "https://example.test/a" }, accepts: [terms] };

@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { verifyTypedData } from "viem";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { viemSigner } from "@x402-typescript/evm";
-import { authCaptureEvm } from "@x402-typescript/auth-capture-evm";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { viemSigner } from "x402-typescript/evm";
+import { authCaptureEvm } from "x402-typescript/auth-capture-evm";
 
 const payer = privateKeyToAccount("0x" + "11".repeat(32));
 const operator = privateKeyToAccount("0x" + "22".repeat(32));

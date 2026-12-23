@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lib } from "@keetanetwork/keetanet-client";
-import { PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
-import { keetaExact, MemoryKeetaSubmissionLock } from "@x402-typescript/keeta";
+import { PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { keetaExact, MemoryKeetaSubmissionLock } from "x402-typescript/keeta";
 
 const payer = lib.Account.fromSeed("1".repeat(64), 0);
 const recipient = lib.Account.fromSeed("2".repeat(64), 0);

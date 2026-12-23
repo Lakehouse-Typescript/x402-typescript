@@ -8,9 +8,9 @@ import { Ed25519Keypair } from "@mysten/sui/keypairs/ed25519";
 import { Transaction, TransactionDataBuilder } from "@mysten/sui/transactions";
 import { normalizeStructTag, normalizeSuiAddress, toBase58 } from "@mysten/sui/utils";
 import { isValidTransactionSignature } from "@mysten/sui/verify";
-import { PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
-import { MemorySuiSettlementStore, suiExact } from "@x402-typescript/sui";
-import { FileSuiSettlementStore } from "@x402-typescript/sui/file-store";
+import { PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { MemorySuiSettlementStore, suiExact } from "x402-typescript/sui";
+import { FileSuiSettlementStore } from "x402-typescript/sui/file-store";
 
 const payer = Ed25519Keypair.fromSecretKey(new Uint8Array(32).fill(1));
 const sponsor = Ed25519Keypair.fromSecretKey(new Uint8Array(32).fill(2));

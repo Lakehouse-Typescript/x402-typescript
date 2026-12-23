@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TronWeb, utils } from "tronweb";
 import { decodeFunctionData, hashTypedData } from "viem";
-import { PaymentClient, PaymentError, PaymentFacilitator, MemorySettlementStore } from "@x402-typescript/core";
+import { PaymentClient, PaymentError, PaymentFacilitator, MemorySettlementStore } from "x402-typescript/core";
 import {
   abi, authorizationData, deployments, permitData, tronAddress, tronHex, tronExact, tronPrivateKeySigner, TronRpc, tronTransferEvidence,
-} from "@x402-typescript/tron";
+} from "x402-typescript/tron";
 
 const key = (n) => "0x" + n.toString(16).padStart(64, "0");
 const buyerKey = tronPrivateKeySigner(key(1)), sponsor = tronPrivateKeySigner(key(2));

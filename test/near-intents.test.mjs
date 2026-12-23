@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PaymentClient, PaymentFacilitator, ResourceServer, spendLimits } from "@x402-typescript/core";
-import { paymentHandler, wrapFetch, readRequired } from "@x402-typescript/http";
-import { nearIntents, OneClickHttp } from "@x402-typescript/near-intents";
+import { PaymentClient, PaymentFacilitator, ResourceServer, spendLimits } from "x402-typescript/core";
+import { paymentHandler, wrapFetch, readRequired } from "x402-typescript/http";
+import { nearIntents, OneClickHttp } from "x402-typescript/near-intents";
 
 const networkId = "eip155:8453", destination = { network: "eip155:1", asset: "USD", amount: "100", recipient: "merchant" };
 const terms = { scheme: "exact", network: networkId, asset: "USDC", amount: "100", payTo: "x402:unresolved",

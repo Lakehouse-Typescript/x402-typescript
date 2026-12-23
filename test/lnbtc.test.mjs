@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { decodeBolt11, lightningExact } from "@x402-typescript/lnbtc";
-import { httpRequestHash, paymentHandler, wrapFetch } from "@x402-typescript/http";
-import { mcpRequestHash, mcpTool, wrapMcpClient } from "@x402-typescript/mcp";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { decodeBolt11, lightningExact } from "x402-typescript/lnbtc";
+import { httpRequestHash, paymentHandler, wrapFetch } from "x402-typescript/http";
+import { mcpRequestHash, mcpTool, wrapMcpClient } from "x402-typescript/mcp";
 
 const require = createRequire(new URL("../packages/lnbtc/package.json", import.meta.url));
 const { secp256k1 } = await import(pathToFileURL(require.resolve("@noble/curves/secp256k1.js")));
@@ -112,7 +112,7 @@ test("Lightning issues fresh invoices and binds HTTP requests before paying", as
 
 test("Lightning accepts a paid invoice against a fresh challenge and claims once", async () => {
   const { state, server, client, facilitator } = setup();
-  const bound = await (await import("@x402-typescript/http")).bindHttpRequirements(new Request(url), required);
+  const bound = await (await import("x402-typescript/http")).bindHttpRequirements(new Request(url), required);
   const first = await server.prepareRequired(server.required(bound)), second = await server.prepareRequired(server.required(bound));
   const hash = first.accepts[0].extra.requestHash;
   const payment = await client.create(first, [{ profile: "http:1", hash }]);
@@ -129,7 +129,7 @@ test("Lightning accepts a paid invoice against a fresh challenge and claims once
 
 test("Lightning validates proof, terms and invoice signatures", async () => {
   const { server, client, facilitator } = setup();
-  const bound = await (await import("@x402-typescript/http")).bindHttpRequirements(new Request(url), required);
+  const bound = await (await import("x402-typescript/http")).bindHttpRequirements(new Request(url), required);
   const challenge = await server.prepareRequired(server.required(bound)), req = challenge.accepts[0];
   await assert.rejects(() => client.create(challenge), /request_binding/);
   const payment = await client.create(challenge, [{ profile: "http:1", hash: req.extra.requestHash }]);
@@ -164,7 +164,7 @@ test("Lightning binds MCP server identity, arguments and metadata", async () => 
 });
 
 async function challenged(state) {
-  const bound = await (await import("@x402-typescript/http")).bindHttpRequirements(new Request(url), required);
+  const bound = await (await import("x402-typescript/http")).bindHttpRequirements(new Request(url), required);
   const challenge = await state.server.prepareRequired(state.server.required(bound)), req = challenge.accepts[0];
   return { challenge, req, bindings: [{ profile: "http:1", hash: req.extra.requestHash }] };
 }

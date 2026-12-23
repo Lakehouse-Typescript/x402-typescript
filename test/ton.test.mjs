@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Address, beginCell, internal, loadMessage, storeMessageRelaxed } from "@ton/core";
 import { keyPairFromSeed } from "@ton/crypto";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
 import {
   boc, cellFromBase64, internalTransferOpcode, parseSettlement, relayBody, signedParts, tonExact, tonKeySigner,
   TonCenterEmulator, TonRpc, w5CodeHash, wrapSigned,
-} from "@x402-typescript/ton";
+} from "x402-typescript/ton";
 
 const network = "tvm:-239", now = 1_700_000_000;
 const key = (n) => keyPairFromSeed(Buffer.alloc(32, n)).secretKey;
@@ -98,7 +98,7 @@ test("TON rejects altered signatures, requirements, wallet state and incomplete 
   const corrupted = beginCell().storeBits(body.loadBits(body.remainingBits - 1)).storeBit(!body.loadBoolean());
   while (body.remainingRefs) corrupted.storeRef(body.loadRef());
   const bad = structuredClone(payment);
-  const wrapper = (await import("@x402-typescript/ton")).wrapSigned(p.payer, corrupted.endCell(), p.init);
+  const wrapper = (await import("x402-typescript/ton")).wrapSigned(p.payer, corrupted.endCell(), p.init);
   bad.payload.settlementBoc = wrapper;
   assert.equal((await facilitator.verify(bad, terms)).isValid, false);
   for (const [field, value] of [["balance", 0n], ["simulation", false], ["time", now + 121]]) {

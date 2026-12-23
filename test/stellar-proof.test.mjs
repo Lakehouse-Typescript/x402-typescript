@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Account, Asset, Keypair, Memo, Networks, Operation, TransactionBuilder } from "@stellar/stellar-sdk";
-import { stellarInstrumentNetwork, stellarKeypairInstrumentSigner } from "@x402-typescript/stellar";
+import { stellarInstrumentNetwork, stellarKeypairInstrumentSigner } from "x402-typescript/stellar";
 
 const key = (n) => Keypair.fromRawEd25519Seed(Buffer.alloc(32, n));
 const payer = key(11), recipient = key(12).publicKey(), issuer = key(13).publicKey();

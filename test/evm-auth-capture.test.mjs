@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { ContractFunctionExecutionError, ContractFunctionRevertedError, encodeAbiParameters, encodeErrorResult, parseAbi, verifyTypedData, zeroAddress } from "viem";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { viemSigner } from "@x402-typescript/evm";
-import { authCaptureEvm } from "@x402-typescript/auth-capture-evm";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { viemSigner } from "x402-typescript/evm";
+import { authCaptureEvm } from "x402-typescript/auth-capture-evm";
 
 const key = (n) => privateKeyToAccount("0x" + n.repeat(64));
 const payer = key("1"), operator = key("2"), authorizer = key("3"), receiver = key("4"), other = key("5").address;
@@ -141,7 +141,7 @@ test("delegated authorization is asked about the payment it authorizes", async (
 test("simulation reverts are decoded into the binding's codes", async () => {
   const kit = setup(), payment = await kit.client.create(required(terms));
   const abi = parseAbi(["error PaymentAlreadyCollected(bytes32)", "error TokenCollectionFailed()"]);
-  const { escrowAbi } = await import("@x402-typescript/auth-capture-evm");
+  const { escrowAbi } = await import("x402-typescript/auth-capture-evm");
   const reverts = (data) => async () => {
     const cause = new ContractFunctionRevertedError({ abi: escrowAbi, data, functionName: "authorize" });
     throw new ContractFunctionExecutionError(cause, { abi: escrowAbi, functionName: "authorize", args: [] });

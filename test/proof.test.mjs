@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { verifyMessage } from "viem";
-import { PaymentClient, PaymentFacilitator, transactionProof } from "@x402-typescript/core";
+import { PaymentClient, PaymentFacilitator, transactionProof } from "x402-typescript/core";
 
 const signer = privateKeyToAccount("0x" + "11".repeat(32));
 const network = "test:123", now = 1800000000;

@@ -5,12 +5,12 @@ import dns from "node:dns/promises";
 import { EventEmitter } from "node:events";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { signHttpMessage } from "@x402-typescript/extensions";
-import { HttpFacilitator, facilitatorHandler, httpRequestEvidence, paymentHandler, wrapFetch } from "@x402-typescript/http";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { signHttpMessage } from "x402-typescript/extensions";
+import { HttpFacilitator, facilitatorHandler, httpRequestEvidence, paymentHandler, wrapFetch } from "x402-typescript/http";
 import {
   cloudflareBatch, cloudflareDirectory, cloudflareDirectoryRegistry, cloudflareHints, cloudflareKeyId, cloudflareRequestSigner,
-} from "@x402-typescript/cloudflare";
+} from "x402-typescript/cloudflare";
 
 const { privateKey } = generateKeyPairSync("ed25519"), other = generateKeyPairSync("ed25519").privateKey;
 const origin = "https://crawler.example", url = "https://publisher.example/article?q=1";

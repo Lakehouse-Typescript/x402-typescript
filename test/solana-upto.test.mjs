@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, SendTransactionError, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "@x402-typescript/solana";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "x402-typescript/solana";
 import {
   CHANNEL_PROGRAM, MemoryIdentityStore, distributionHash, messageKeypairSigner, solanaUpto,
-} from "@x402-typescript/solana-channels";
+} from "x402-typescript/solana-channels";
 
 const key = (n) => Keypair.fromSeed(new Uint8Array(32).fill(n));
 const payer = key(41), sponsor = key(42), receiver = key(43), authorizer = key(44), mint = key(45).publicKey, treasury = key(46).publicKey;

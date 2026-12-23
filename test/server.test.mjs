@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { connect } from "node:net";
 import { once } from "node:events";
-import { PaymentClient, PaymentError, PaymentFacilitator, ResourceServer, parsePayment, parseRequired, parseSettlement } from "@x402-typescript/core";
+import { PaymentClient, PaymentError, PaymentFacilitator, ResourceServer, parsePayment, parseRequired, parseSettlement } from "x402-typescript/core";
 import {
   HttpFacilitator, encodeHeader, expressMiddleware, nodeRoute, paymentHandler, readSettlement, wrapFetch,
-} from "@x402-typescript/http";
-import { mcpTool } from "@x402-typescript/mcp";
-import { a2aClient, a2aTask } from "@x402-typescript/a2a";
-import { MemoryIdempotencyStore, paymentIdentifier, validateExtensions, withPaymentIdempotency } from "@x402-typescript/extensions";
+} from "x402-typescript/http";
+import { mcpTool } from "x402-typescript/mcp";
+import { a2aClient, a2aTask } from "x402-typescript/a2a";
+import { MemoryIdempotencyStore, paymentIdentifier, validateExtensions, withPaymentIdempotency } from "x402-typescript/extensions";
 
 const network = "eip155:84532", url = "https://example.test/report";
 const terms = { scheme: "exact", network, asset: "token", payTo: "merchant", amount: "100", maxTimeoutSeconds: 60 };

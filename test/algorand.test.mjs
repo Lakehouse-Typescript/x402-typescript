@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { generateAccount, decodeSignedTransaction, encodeMsgpack, encodeUnsignedTransaction,
   makeAssetTransferTxnWithSuggestedParamsFromObject, makePaymentTxnWithSuggestedParamsFromObject, assignGroupID, SignedTransaction } from "algosdk";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
-import { algorandExact, algorandSecretKeySigner } from "@x402-typescript/algorand";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { algorandExact, algorandSecretKeySigner } from "x402-typescript/algorand";
 
 const payer = generateAccount(), recipient = generateAccount(), sponsor = generateAccount();
 const genesisHash = "wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=";

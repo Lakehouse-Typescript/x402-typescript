@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AccountId, AccountInfoQuery, Client, Hbar, KeyList, PrivateKey, Transaction, TransactionId, TransferTransaction } from "@hiero-ledger/sdk";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
-import { HederaSdkTransport, hederaExact, hederaKeySigner, parseTransaction, verifySignatures } from "@x402-typescript/hedera";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { HederaSdkTransport, hederaExact, hederaKeySigner, parseTransaction, verifySignatures } from "x402-typescript/hedera";
 
 const network = "hedera:testnet", payer = "0.0.1001", receiver = "0.0.1002", fee = "0.0.1003", executor = "0.0.1004";
 const key = PrivateKey.generateED25519(), feeKey = PrivateKey.generateED25519(), other = PrivateKey.generateECDSA();

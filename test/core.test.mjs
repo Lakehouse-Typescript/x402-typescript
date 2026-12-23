@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import {
   LegacyNetworks, MechanismRegistry, PaymentClient, PaymentError, PaymentFacilitator, ResourceServer,
   canonical, equalRequirements, parsePayment, parseRequired, spendLimits, toLegacyRequired,
-} from "@x402-typescript/core";
-import { facilitatorHandler, HttpFacilitator, paymentHandler, wrapFetch } from "@x402-typescript/http";
-import { mcpTool, wrapMcpClient } from "@x402-typescript/mcp";
-import { a2aClient, a2aTask, readA2aReceipts } from "@x402-typescript/a2a";
+} from "x402-typescript/core";
+import { facilitatorHandler, HttpFacilitator, paymentHandler, wrapFetch } from "x402-typescript/http";
+import { mcpTool, wrapMcpClient } from "x402-typescript/mcp";
+import { a2aClient, a2aTask, readA2aReceipts } from "x402-typescript/a2a";
 
 const terms = {
   scheme: "exact", network: "eip155:8453", asset: "token", payTo: "merchant",

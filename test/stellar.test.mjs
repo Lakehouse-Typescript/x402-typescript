@@ -4,8 +4,8 @@ import {
   Account, Address, Keypair, Networks, Operation, SorobanDataBuilder, StrKey, Transaction, TransactionBuilder,
   buildAuthorizationEntryPreimage, hash, inspectAuthEntry, nativeToScVal, xdr,
 } from "@stellar/stellar-sdk";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { stellarExact, stellarKeypairFeePayer, stellarKeypairSigner } from "@x402-typescript/stellar";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { stellarExact, stellarKeypairFeePayer, stellarKeypairSigner } from "x402-typescript/stellar";
 
 const key = (value) => Keypair.fromRawEd25519Seed(Buffer.alloc(32, value));
 const payer = key(1), sponsor = key(2), recipient = key(3).publicKey();

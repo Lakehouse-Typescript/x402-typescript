@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { verifyMessage, verifyTypedData, zeroAddress } from "viem";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { evmMechanism, viemSigner } from "@x402-typescript/evm";
-import { BatchResourceServer, MemoryBatchStore, batchEvm, channelSalt } from "@x402-typescript/batch-evm";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { evmMechanism, viemSigner } from "x402-typescript/evm";
+import { BatchResourceServer, MemoryBatchStore, batchEvm, channelSalt } from "x402-typescript/batch-evm";
 
 const account = privateKeyToAccount("0x" + "11".repeat(32));
 const receiver = privateKeyToAccount("0x" + "22".repeat(32));

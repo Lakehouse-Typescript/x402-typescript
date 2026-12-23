@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, SendTransactionError, SystemProgram } from "@solana/web3.js";
 import bs58 from "bs58";
-import { transactionProof } from "@x402-typescript/core";
-import { solanaInstrumentNetwork, TOKEN_PROGRAM_ID } from "@x402-typescript/solana";
+import { transactionProof } from "x402-typescript/core";
+import { solanaInstrumentNetwork, TOKEN_PROGRAM_ID } from "x402-typescript/solana";
 
 const payer = Keypair.fromSeed(Buffer.alloc(32, 21)), recipient = Keypair.fromSeed(Buffer.alloc(32, 22)).publicKey;
 const mint = Keypair.fromSeed(Buffer.alloc(32, 23)).publicKey;

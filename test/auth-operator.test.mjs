@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { encodeAbiParameters, encodeEventTopics, encodeFunctionData, decodeFunctionData, parseAbi, parseAbiParameters, verifyTypedData } from "viem";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { viemSigner } from "@x402-typescript/evm";
-import { authCaptureEvm, contractInfo, deployments, escrowAbi, infoHash, viemOperatorEvidence } from "@x402-typescript/auth-capture-evm";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { viemSigner } from "x402-typescript/evm";
+import { authCaptureEvm, contractInfo, deployments, escrowAbi, infoHash, viemOperatorEvidence } from "x402-typescript/auth-capture-evm";
 
 const key = (n) => privateKeyToAccount("0x" + n.repeat(64));
 const payer = key("1"), sender = key("2"), operator = key("3"), authorizer = key("4"), receiver = key("5"), store = key("6");

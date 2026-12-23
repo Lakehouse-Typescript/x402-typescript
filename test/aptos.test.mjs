@@ -5,10 +5,10 @@ import {
   EntryFunction, RawTransaction, SimpleTransaction, TransactionPayloadEntryFunction, U64,
   generateSignedTransaction, parseTypeTag,
 } from "@aptos-labs/ts-sdk";
-import { PaymentClient, PaymentFacilitator, MemorySettlementStore } from "@x402-typescript/core";
+import { PaymentClient, PaymentFacilitator, MemorySettlementStore } from "x402-typescript/core";
 import {
   AptosRestTransport, aptosAccountSigner, aptosExact, primaryStore, readSigned, transactionHash,
-} from "@x402-typescript/aptos";
+} from "x402-typescript/aptos";
 
 const account = (n) => new Ed25519Account({ privateKey: new Ed25519PrivateKey(new Uint8Array(32).fill(n)) });
 const payer = account(1), sponsor = account(2);

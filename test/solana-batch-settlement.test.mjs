@@ -4,12 +4,12 @@ import { createHash } from "node:crypto";
 import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
-import { PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
-import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "@x402-typescript/solana";
+import { PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "x402-typescript/solana";
 import {
   CHANNEL_PROGRAM, ED25519_PROGRAM, MemoryBatchChannelStore, MemoryIdentityStore, SolanaBatchResourceServer,
   batchId, closeMessage, createBatchRefund, decodeChannel, messageKeypairSigner, publicKey, signBatchVoucher, solanaBatch,
-} from "@x402-typescript/solana-channels";
+} from "x402-typescript/solana-channels";
 
 const key = (n) => Keypair.fromSeed(new Uint8Array(32).fill(n));
 const payer = key(51), sponsor = key(52), receiver = key(53), closeSigner = key(54), operator = key(55);

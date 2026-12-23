@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
 import { bytesToHex } from "viem";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { viemSigner } from "@x402-typescript/evm";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { viemSigner } from "x402-typescript/evm";
 import {
   MemoryClearingStore, account32, acknowledgementDigest, be, clearingMechanism, creditsRoot, emptyRoot,
   hash, merkleRoot, nextState, operatorBase, raw, requestDigest, typedState, verifyOpening,
-} from "@x402-typescript/clearing";
+} from "x402-typescript/clearing";
 
 const payer = privateKeyToAccount("0x" + "11".repeat(32));
 const operator = privateKeyToAccount("0x" + "22".repeat(32));

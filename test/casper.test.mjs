@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PrivateKey, KeyAlgorithm, Transaction } from "casper-js-sdk";
-import { PaymentClient, PaymentError, PaymentFacilitator } from "@x402-typescript/core";
+import { PaymentClient, PaymentError, PaymentFacilitator } from "x402-typescript/core";
 import { CasperRpc, buildCasperTransaction, casperAccount, casperAllowanceKey, casperBalanceKey, casperExact, casperExactDigest,
-  casperKeySigner, casperNonceKey, casperUpto, casperUptoDigest, verifyCasperSignature } from "@x402-typescript/casper";
+  casperKeySigner, casperNonceKey, casperUpto, casperUptoDigest, verifyCasperSignature } from "x402-typescript/casper";
 
 const network = "casper:casper-test";
 const payer = PrivateKey.fromHex("01".repeat(32), KeyAlgorithm.ED25519);

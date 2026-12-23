@@ -4,11 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Wallet, decode, hashes, unixTimeToRippleTime } from "xrpl";
-import { PaymentClient, PaymentFacilitator, ResourceServer, compareAmounts, spendLimits } from "@x402-typescript/core";
+import { PaymentClient, PaymentFacilitator, ResourceServer, compareAmounts, spendLimits } from "x402-typescript/core";
 import {
   MemoryXrplSettlementStore, XrplUptoResourceServer, xrplMechanism, xrplWalletClaimSigner, xrplWalletSigner,
-} from "@x402-typescript/xrpl";
-import { FileXrplSettlementStore } from "@x402-typescript/xrpl/file-store";
+} from "x402-typescript/xrpl";
+import { FileXrplSettlementStore } from "x402-typescript/xrpl/file-store";
 
 const payer = Wallet.fromEntropy(new Uint8Array(16).fill(1));
 const recipient = Wallet.fromEntropy(new Uint8Array(16).fill(2));

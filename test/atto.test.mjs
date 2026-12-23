@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PaymentClient, PaymentFacilitator, MemorySettlementStore } from "@x402-typescript/core";
+import { PaymentClient, PaymentFacilitator, MemorySettlementStore } from "x402-typescript/core";
 import {
   AttoNode, attoAddress, attoBlockHash, attoKeySigner, attoNativeJson, attoPublicKey, attoValidWork,
   attoExact, generateAttoWork, inspectAttoTransaction, parseAttoJson,
-} from "@x402-typescript/atto";
+} from "x402-typescript/atto";
 
 const fixture = {
   block: { type: "SEND", network: "LOCAL", version: 0, algorithm: "V1",

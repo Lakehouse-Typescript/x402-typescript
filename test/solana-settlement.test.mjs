@@ -4,8 +4,8 @@ import {
   ComputeBudgetProgram, Keypair, PublicKey, SendTransactionError, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction,
 } from "@solana/web3.js";
 import bs58 from "bs58";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner, solanaExact } from "@x402-typescript/solana";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner, solanaExact } from "x402-typescript/solana";
 
 const key = (n) => Keypair.fromSeed(new Uint8Array(32).fill(n));
 const payer = key(1), sponsor = key(2), seller = key(3).publicKey, split = key(4).publicKey, mint = key(5).publicKey;

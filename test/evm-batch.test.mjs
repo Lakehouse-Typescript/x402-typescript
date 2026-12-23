@@ -5,11 +5,11 @@ import {
   concatHex, decodeFunctionData, encodeAbiParameters, encodeEventTopics, hashTypedData, parseAbi, parseSignature, recoverTypedDataAddress,
   serializeCompactSignature, signatureToCompactSignature, toHex, verifyTypedData, zeroAddress,
 } from "viem";
-import { PaymentClient, PaymentError, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { evmMechanism, viemSigner } from "@x402-typescript/evm";
+import { PaymentClient, PaymentError, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { evmMechanism, viemSigner } from "x402-typescript/evm";
 import {
   BatchResourceServer, MemoryBatchStore, batchAbi, batchContract, batchEvm, channelId, channelSalt, claimData, refundData, voucherData,
-} from "@x402-typescript/batch-evm";
+} from "x402-typescript/batch-evm";
 
 const key = (n) => privateKeyToAccount("0x" + n.repeat(64));
 const payer = key("1"), receiver = key("2"), operator = key("3"), authorizer = key("4"), refunder = key("5");

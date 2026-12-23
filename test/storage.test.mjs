@@ -5,9 +5,9 @@ import { once } from "node:events";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MemorySettlementStore, PaymentError, SentTransactions } from "@x402-typescript/core";
-import { FileProofStore, FileSettlementStore, JsonFileStore, withDirectoryLock } from "@x402-typescript/storage";
-import { FileBatchStore } from "@x402-typescript/batch-evm";
+import { MemorySettlementStore, PaymentError, SentTransactions } from "x402-typescript/core";
+import { FileProofStore, FileSettlementStore, JsonFileStore, withDirectoryLock } from "x402-typescript/storage";
+import { FileBatchStore } from "x402-typescript/batch-evm";
 
 test("file proof claims are exclusive and survive a restart", async () => {
   const directory = await mkdtemp(join(tmpdir(), "x402-proof-"));
@@ -25,7 +25,7 @@ test("a proof that could not be recorded stays usable", async () => {
   try {
     const expires = Math.floor(Date.now() / 1000) + 60;
     const claim = (limit) => spawnSync("/bin/sh", ["-c", `trap "" XFSZ; ulimit -f ${limit}; exec "$0" --input-type=module -e "$1" "$2"`, process.execPath,
-      `import { FileProofStore } from "@x402-typescript/storage"; process.exitCode = await new FileProofStore(process.argv[1]).claim("payment", ${expires}).then((won) => won ? 0 : 3, () => 4);`,
+      `import { FileProofStore } from "x402-typescript/storage"; process.exitCode = await new FileProofStore(process.argv[1]).claim("payment", ${expires}).then((won) => won ? 0 : 3, () => 4);`,
       directory], { cwd: new URL("..", import.meta.url), encoding: "utf8" });
     assert.equal(claim(0).status, 4);
     assert.deepEqual(await readdir(directory), []);
@@ -51,7 +51,7 @@ test("file batch updates serialize across store instances", async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-const storageModule = import.meta.resolve("@x402-typescript/storage");
+const storageModule = import.meta.resolve("x402-typescript/storage");
 
 function child(source, ...args) {
   const process_ = spawn(process.execPath, ["--input-type=module", "-e", source, storageModule, ...args], { stdio: ["ignore", "pipe", "inherit"] });

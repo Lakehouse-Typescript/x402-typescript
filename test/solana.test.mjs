@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner, solanaExact } from "@x402-typescript/solana";
+import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner, solanaExact } from "x402-typescript/solana";
 
 const key = (n) => Keypair.fromSeed(new Uint8Array(32).fill(n));
 const payer = key(1), sponsor = key(2), seller = key(3).publicKey, split = key(4).publicKey, mint = key(5).publicKey;

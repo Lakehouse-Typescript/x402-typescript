@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Wallet, hashes } from "xrpl";
-import { xrplClientTransport } from "@x402-typescript/xrpl";
+import { xrplClientTransport } from "x402-typescript/xrpl";
 
 const payer = Wallet.fromEntropy(new Uint8Array(16).fill(1));
 const recipient = Wallet.fromEntropy(new Uint8Array(16).fill(2));

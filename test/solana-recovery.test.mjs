@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Keypair, PublicKey, SendTransactionError, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "@x402-typescript/solana";
+import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "x402-typescript/solana";
 import {
   CHANNEL_PROGRAM, ChannelRecovery, MemoryRecoveryStore, channelAddress, discoverChannels, distributionHash, recordUptoDeadline,
-} from "@x402-typescript/solana-channels";
-import { FileBatchChannelStore, FileIdentityStore, FileRecoveryStore } from "@x402-typescript/solana-channels/file-store";
+} from "x402-typescript/solana-channels";
+import { FileBatchChannelStore, FileIdentityStore, FileRecoveryStore } from "x402-typescript/solana-channels/file-store";
 
 const key = (n) => Keypair.fromSeed(new Uint8Array(32).fill(n));
 const payer = key(31), sponsor = key(32), auth = key(33).publicKey, receiver = key(34).publicKey;

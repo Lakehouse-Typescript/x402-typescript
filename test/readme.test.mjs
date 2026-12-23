@@ -5,8 +5,8 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 
 const facilitator = `
-import { PaymentFacilitator } from "@x402-typescript/core";
-import { evmMechanism, viemTransport } from "@x402-typescript/evm";
+import { PaymentFacilitator } from "x402-typescript/core";
+import { evmMechanism, viemTransport } from "x402-typescript/evm";
 import { createPublicClient, createWalletClient, defineChain, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { chainConfig } from "viem/op-stack";

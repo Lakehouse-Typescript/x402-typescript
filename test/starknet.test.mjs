@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ec, hash, transaction } from "starknet";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
 import {
   StarknetAccountExecutor, StarknetRpc, StarknetRpcError, chains, messageHash, parseOutside, starknetExact,
   starknetKeySigner, transferEvent, typed,
-} from "@x402-typescript/starknet";
+} from "x402-typescript/starknet";
 
 const network = "starknet:SN_SEPOLIA", chain = chains[network], now = 1_700_000_000;
 const payer = "0xabc", executor = "0x123", asset = "0x456", recipient = "0x789", key = "0x12345";

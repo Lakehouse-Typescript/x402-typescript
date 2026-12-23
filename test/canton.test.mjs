@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createPrivateKey } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { PaymentClient, PaymentFacilitator, MemorySettlementStore } from "@x402-typescript/core";
+import { PaymentClient, PaymentFacilitator, MemorySettlementStore } from "x402-typescript/core";
 import { cantonExact, cantonEd25519Signer, cantonKeyFingerprint, cantonSubmission, CantonLedgerError, decodeGzip,
-  decodePrepared, encodeGzip, inspectCanton, cantonTerms, preparedHash, CantonHttpLedger, CantonHttpRegistry } from "@x402-typescript/canton";
+  decodePrepared, encodeGzip, inspectCanton, cantonTerms, preparedHash, CantonHttpLedger, CantonHttpRegistry } from "x402-typescript/canton";
 import { mainnetCoin, mainnetDso, mainnetPolicy, mainnetRegistrar, mainnetRegistry, mainnetSync } from "./fixtures/canton-mainnet.mjs";
 import { network, now, buyer, seller, fee, sync, dso, ids, policy, requirements as req, fixture, createdHolding } from "./fixtures/canton.mjs";
 

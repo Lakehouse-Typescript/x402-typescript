@@ -5,8 +5,8 @@ import {
   AccountAddress, buildBasicAccountSigner, Cbor, CborAccountAddress, CcdAmount, SequenceNumber, TokenAmount, TokenHolder, TokenId,
   Transaction, TransactionEventTag, TransactionExpiry, TransactionKindString, TransactionStatusEnum, TransactionSummaryType,
 } from "@concordium/web-sdk";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
-import { concordiumExact } from "@x402-typescript/concordium";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { concordiumExact } from "x402-typescript/concordium";
 
 const address = (n) => AccountAddress.fromBuffer(Uint8Array.from({ length: 32 }, () => n).buffer);
 const sender = address(1), recipient = address(2), sponsor = address(3);

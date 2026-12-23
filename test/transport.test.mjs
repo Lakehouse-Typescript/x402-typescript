@@ -4,16 +4,16 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import {
   LegacyNetworks, PaymentClient, PaymentError, PaymentFacilitator, ResourceServer, parseSettlement, parseSupported, parseVerify, spendLimits,
-} from "@x402-typescript/core";
+} from "x402-typescript/core";
 import {
   HttpFacilitator, decodeHeader, encodeHeader, expressMiddleware, facilitatorHandler, nodeRequest, paymentHandler, wrapFetch, writeNodeResponse,
-} from "@x402-typescript/http";
-import { mcpTool, wrapMcpClient } from "@x402-typescript/mcp";
-import { a2aClient, a2aTask, attachPayment, readA2aReceipts } from "@x402-typescript/a2a";
+} from "x402-typescript/http";
+import { mcpTool, wrapMcpClient } from "x402-typescript/mcp";
+import { a2aClient, a2aTask, attachPayment, readA2aReceipts } from "x402-typescript/a2a";
 import {
   DiscoveryCatalog, MemoryIdempotencyStore, MemorySignInStore, bazaarExtension, offersExtension, paymentIdentifier, signInChallenge,
   signInExtension, validateExtensions, withPaymentIdempotency,
-} from "@x402-typescript/extensions";
+} from "x402-typescript/extensions";
 
 const terms = { scheme: "exact", network: "eip155:84532", asset: "token", payTo: "merchant", amount: "100", maxTimeoutSeconds: 60 };
 const requiredFor = (url, extra = {}) => ({ x402Version: 2, resource: { url }, accepts: [terms], ...extra });

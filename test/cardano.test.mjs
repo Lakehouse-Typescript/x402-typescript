@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import * as C from "@emurgo/cardano-serialization-lib-nodejs";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
 import {
   BlockfrostTransport, CardanoClock, cardanoExact, cardanoKeySigner, declaredScript, FileMasumiIssuanceStore, inputCommitment,
   masumiDatum, masumiIdentifier, masumiKeySigner, masumiScriptHash, MasumiIssuer, MemoryMasumiIssuanceStore,
   parseCardanoTx, sameDatum, validateMasumi,
-} from "@x402-typescript/cardano";
+} from "x402-typescript/cardano";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
