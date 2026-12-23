@@ -88,8 +88,8 @@ test("a capture authorization is relayed once under concurrency", async () => {
   const kit = setup(), { capture } = await held(kit, terms, "400");
   delete capture.payload.voidAuthorizerSignature;
   const results = await Promise.all([1, 2, 3].map(() => kit.facilitator.settle(capture, terms)));
-  assert.deepEqual(results.map((r) => r.success), [true, false, false]);
-  assert.equal(results[1].errorReason, prefix + "unexpected_payment_state");
+  assert.equal(results.filter((r) => r.success).length, 1);
+  assert.ok(results.filter((r) => !r.success).every((r) => r.errorReason === prefix + "unexpected_payment_state"));
   assert.deepEqual(kit.rpc.calls, ["authorize", "capture"]);
   assert.equal(kit.rpc.state.hold, 600n);
 });

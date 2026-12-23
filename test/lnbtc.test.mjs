@@ -138,7 +138,10 @@ test("Lightning validates proof, terms and invoice signatures", async () => {
     [p => { p.payload.preimage = "AA"; }, "invalid_exact_lnbtc_preimage_malformed"],
     [p => { p.accepted.extra.requestHash = "00".repeat(32); }, "invalid_exact_lnbtc_request_mismatch"],
     [p => { p.accepted.extra.paymentFlow = "authorization"; }, "invalid_exact_lnbtc_payment_flow"],
-    [p => { p.accepted.extra.invoice = p.accepted.extra.invoice.slice(0, -1) + "q"; }, "invalid_exact_lnbtc_invoice_decode_failed"],
+    [p => {
+      const encoded = p.accepted.extra.invoice, last = encoded.at(-1);
+      p.accepted.extra.invoice = encoded.slice(0, -1) + (last === "q" ? "p" : "q");
+    }, "invalid_exact_lnbtc_invoice_decode_failed"],
   ]) {
     const bad = structuredClone(payment); alter(bad);
     assert.equal((await facilitator.settle(bad, req)).errorReason, reason);

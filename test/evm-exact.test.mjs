@@ -160,8 +160,8 @@ test("a retried settlement looks up the transaction it already sent", async () =
 test("a payment sent several times at once costs the facilitator one transaction", async () => {
   const rpc = transport(), facilitator = facilitatorFor({ transport: rpc }), req = terms({}), payment = await pay(req);
   const results = await Promise.all([1, 2, 3].map(() => facilitator.settle(payment, req)));
-  assert.deepEqual(results.map((r) => r.success), [true, false, false]);
-  assert.equal(results[1].errorReason, "duplicate_settlement");
+  assert.equal(results.filter((r) => r.success).length, 1);
+  assert.ok(results.filter((r) => !r.success).every((r) => r.errorReason === "duplicate_settlement"));
   assert.equal(rpc.calls.length, 1);
   let fails = true; const broken = transport(), { send } = broken;
   broken.send = async (call) => { if (fails) { fails = false; throw new Error("insufficient funds"); } return send(call); };
