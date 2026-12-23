@@ -1,25 +1,25 @@
-import { type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { associatedTokenAddress, TOKEN_2022_PROGRAM_ID, type SolanaSigner } from "@x402-typescript/solana";
+import { type Connection, type PublicKey, TransactionInstruction, VersionedTransaction, type VersionedTransactionResponse } from "@solana/web3.js";
+import { associatedTokenAddress, solanaSettlementStore, TOKEN_2022_PROGRAM_ID, type SolanaSigner } from "@x402-typescript/solana";
 import {
   boundPayment, isObject, PaymentError, randomHex, sha256,
   type CreateContext, type Mechanism, type Network, type PaymentPayload, type PaymentRequirements,
-  type ProofStore, type SettleContext, type Settlement, type VerifyContext,
+  type ProofStore, type SettleContext, type Settlement, type SettlementStore, type VerifyContext,
 } from "@x402-typescript/core";
 import { Buffer } from "buffer";
 import bs58 from "bs58";
 import {
-  checkChannel, ed25519VoucherInstruction, finalizeInstruction, MAINNET_TREASURY, openInstruction, publicKey,
+  checkChannel, ed25519VoucherInstruction, MAINNET_TREASURY, MEMO_PROGRAM, OPEN_SLOT_WINDOW, openInstruction, publicKey,
   reclaimInstruction, requestCloseInstruction, sealInstruction, settleInstruction, topUpInstruction, u64, voucherMessage,
   distributeInstruction, type ChannelBinding, type ChannelState,
 } from "./codec.js";
 import {
-  authorizationMessage, batchBinding, batchError, batchId, batchTerms, closeMessage, decodeSignature, parseBatchAuthorization,
+  authorizationMessage, batchBinding, batchCheck, batchError, batchId, batchTerms, closeMessage, decodeSignature, parseBatchAuthorization,
   parseBatchConfig, parseBatchVoucher, receiverMemo, signBatchVoucher, verifySignature,
   type BatchAuthorization, type BatchChannelConfig, type BatchVoucher,
 } from "./batch-codec.js";
 import {
-  bindingId, buildSetup, buildTransaction, checkMint, checkNetwork, checkOpenSlot, checkPayoutAccounts, getChannel,
-  inspectSetup, signAndSubmit, type IdentityStore, type MessageSigner,
+  bindingId, buildSetup, buildTransaction, checkMint, checkNetwork, checkOpenSlot, checkPayoutAccounts, chooseOpenSlot, getChannel,
+  inspectSetup, receivedAmount, signAndSubmit, submitOnce, type IdentityStore, type MessageSigner, type Submission, type SubmitOnce,
 } from "./transport.js";
 
 export interface BatchClientChannel {
@@ -35,7 +35,7 @@ export interface SolanaBatchOptions {
   receiverSigner?: MessageSigner;
   operatorSigner?: MessageSigner;
   sponsor?: SolanaSigner;
-  store?: ProofStore;
+  store?: ProofStore | SettlementStore;
   identities?: IdentityStore;
   delegatedReceiver?: PublicKey;
   authenticatedCaller?: (context: SettleContext | VerifyContext) => Promise<string | undefined>;
@@ -51,6 +51,8 @@ export interface SolanaBatchOptions {
   maxIdleSecs?: number;
   now?: () => number;
 }
+const redemptionHints = ["recentBlockhash", "lastValidBlockHeight", "recentSlot", "maxClaimChannels", "maxSettleChannels"];
+const clockSkew = 60;
 interface BatchInput {
   type: "deposit" | "voucher" | "authorization" | "refund";
   config: BatchChannelConfig;
@@ -61,6 +63,10 @@ interface BatchInput {
   state?: ChannelState;
   deposit: bigint;
   transaction?: string;
+}
+/** A redemption the channels' own state rules out, which the caller resolves from that state. */
+class StateError extends PaymentError {
+  constructor(code: string) { super("invalid_batch_settlement_svm_" + code); }
 }
 const statuses = ["open", "sealed", "closing", "distributed"] as const;
 export function batchState(id: PublicKey, state?: ChannelState) {
@@ -85,7 +91,8 @@ async function signAuthorization(signer: MessageSigner, config: BatchChannelConf
 }
 
 export function solanaBatch(options: SolanaBatchOptions): Mechanism {
-  const { network, connection, sponsor, store, identities } = options;
+  const { network, connection, sponsor, identities } = options;
+  const store = options.store && solanaSettlementStore(options.store);
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
   const maxClaims = requiredNumber(options.maxClaimChannels), maxSettles = requiredNumber(options.maxSettleChannels);
   if (options.maxIdleSecs !== undefined && (!Number.isSafeInteger(options.maxIdleSecs) || options.maxIdleSecs < 1)) return batchError("configuration");
@@ -108,10 +115,9 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     if (closing && !bound) return batchError("receiver_binding_unavailable");
     if (!options.delegatedReceiver?.equals(receiver)) return;
     const owner = await caller(context);
-    if (opening) return;
     let previous: string | undefined;
     try { previous = await identities.get(identityKey(id, "caller")); } catch { return batchError("delegated_unauthenticated"); }
-    if (!previous || previous !== owner) return batchError("delegated_unauthenticated");
+    if (previous ? previous !== owner : !opening) return batchError("delegated_unauthenticated");
   }
   async function bindOpen(context: SettleContext, id: PublicKey, receiver: PublicKey) {
     if (!identities) return batchError("receiver_binding_unavailable");
@@ -132,85 +138,99 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
   async function configState(config: BatchChannelConfig, req: PaymentRequirements) {
     const binding = batchBinding(config, req, network), id = bindingId(binding);
     const state = await getChannel(connection, id);
-    if (state) await checkChannel(state, binding);
+    if (state) {
+      if (!state.rentPayer.equals(binding.feePayer)) return batchError("fee_payer_mismatch");
+      if (state.grace !== binding.grace) return batchError("withdraw_delay_mismatch");
+      await batchCheck("channel_state", () => checkChannel(state, binding));
+    }
     return { binding, id, state };
   }
+  // The requirements are the caller's own; the payment can only add to them.
+  function agreed(context: VerifyContext | SettleContext): PaymentRequirements {
+    return { ...context.requirements, amount: context.payment.accepted.amount };
+  }
   async function inspect(context: VerifyContext | SettleContext, settling: boolean): Promise<BatchInput> {
-    const req = context.requirements, p = context.payment.payload;
-    boundPayment(context.payment, req, settling);
-    const terms = batchTerms(context.payment.accepted, network);
+    const req = agreed(context), p = context.payment.payload;
+    boundPayment(context.payment, context.requirements, settling, redemptionHints);
+    const terms = batchTerms(req, network);
+    if (sponsor && !sponsor.address.equals(terms.feePayer)) return batchError("fee_payer_mismatch");
     if (!["deposit", "voucher", "authorization", "refund"].includes(String(p.type))) return batchError("payload_type");
     if (!settling && (Object.hasOwn(p, "closeAuthorization") || Object.hasOwn(p, "pendingId"))) return batchError("payload_type");
-    const type = p.type as BatchInput["type"], config = parseBatchConfig(p.channelConfig, context.payment.accepted, network);
-    await checkNetwork(options); await checkMint(connection, publicKey(config.token), terms.tokenProgram);
-    const { binding, id, state } = await configState(config, context.payment.accepted);
+    const type = p.type as BatchInput["type"], config = parseBatchConfig(p.channelConfig, req, network);
+    if (type === "refund" && Object.hasOwn(p, "amount")) return batchError("close_amount_unsupported");
+    await checkNetwork(options); await batchCheck("token_program", () => checkMint(connection, publicKey(config.token), terms.tokenProgram));
+    const { binding, id, state } = await configState(config, req);
     const receiver = terms.receiverAuthorizer;
-    if (!(type === "refund" && p.transaction !== undefined)) await identity(context, id, receiver, type === "deposit" && !state);
+    if (!(type === "refund" && p.transaction !== undefined)) await identity(context, id, receiver, type === "deposit" && !state, type === "refund");
     let voucher: BatchVoucher | undefined, authorization: BatchAuthorization | undefined;
-    const price = u64(context.payment.accepted.amount);
     if (terms.operator) {
       if (Object.hasOwn(p, "voucher") && !(settling && type === "refund")) return batchError("payload_type");
       if (type === "voucher") return batchError("payload_type");
-      authorization = await parseBatchAuthorization(p.authorization, config, id, terms.operator, type === "refund" ? 0n : price, now());
-      if (authorization.expiresAt > now() + req.maxTimeoutSeconds) return batchError("authorization");
+      authorization = await parseBatchAuthorization(p.authorization, config, id, terms.operator, type === "refund" ? 0n : u64(req.amount), now());
+      if (authorization.expiresAt > now() + req.maxTimeoutSeconds + clockSkew) return batchError("authorization");
       if (settling && type === "refund" && p.transaction === undefined) voucher = parseBatchVoucher(p.voucher, id, terms.operator);
     } else {
       if (Object.hasOwn(p, "authorization") || type === "authorization") return batchError("payload_type");
       voucher = parseBatchVoucher(p.voucher, id, binding.authorizer);
     }
+    let deposit = 0n, transaction: string | undefined;
     if (type === "deposit") {
-      if (!isObject(p.deposit) || typeof p.deposit.transaction !== "string") return batchError("deposit_payload");
-      const deposit = u64(p.deposit.amount);
-      if (!deposit || (state && state.status !== 0)) return batchError("deposit_payload");
-      const capacity = (state?.deposit ?? 0n) + deposit;
-      if (capacity > (1n << 64n) - 1n || (voucher && (u64(voucher.maxClaimableAmount) > capacity ||
-          u64(voucher.maxClaimableAmount) < (state?.settled ?? 0n) + price))) return batchError("cumulative_amount_mismatch");
-      return { type, config, binding, id, deposit, transaction: p.deposit.transaction,
-        ...(voucher ? { voucher } : {}), ...(authorization ? { authorization } : {}), ...(state ? { state } : {}) };
+      if (!isObject(p.deposit) || typeof p.deposit.transaction !== "string") return batchError("setup_transaction");
+      deposit = u64(p.deposit.amount); transaction = p.deposit.transaction;
+      if (!deposit) return batchError("setup_transaction");
     }
-    if (!state) return batchError("channel_state");
+    return { type, config, binding, id, deposit, ...(transaction === undefined ? {} : { transaction }),
+      ...(voucher ? { voucher } : {}), ...(authorization ? { authorization } : {}), ...(state ? { state } : {}) };
+  }
+  /** Checks the payment against the channel as it is now, which a retry of a sent transaction must skip. */
+  function admit(data: BatchInput, req: PaymentRequirements): void {
+    const { type, state } = data, price = u64(req.amount), settled = state?.settled ?? 0n;
+    const amount = data.voucher && u64(data.voucher.maxClaimableAmount), capacity = (state?.deposit ?? 0n) + data.deposit;
+    if (type !== "deposit" && !state) return batchError("channel_state");
     if (type === "refund") {
-      if (state.status !== 0 || (voucher && (u64(voucher.maxClaimableAmount) < state.settled || u64(voucher.maxClaimableAmount) > state.deposit))) {
-        return batchError("close_state");
-      }
-    } else {
-      if (state.status !== 0) return batchError("channel_closing");
-      if (voucher && (u64(voucher.maxClaimableAmount) <= state.settled || u64(voucher.maxClaimableAmount) > state.deposit)) {
-        return batchError("cumulative_amount_mismatch");
-      }
+      if (state!.status !== 0 || (amount !== undefined && (amount < settled || amount > capacity))) return batchError("close_state");
+      return;
     }
-    return { type, config, binding, id, state, deposit: 0n, ...(voucher ? { voucher } : {}), ...(authorization ? { authorization } : {}) };
+    if (state?.status === 2) return batchError("channel_closing");
+    if (state && state.status !== 0) return batchError("channel_state");
+    if (capacity > (1n << 64n) - 1n || (amount ?? settled + price) > capacity) return batchError("cumulative_exceeds_deposit");
+    if (amount !== undefined && (state ? amount <= settled || amount < settled + price : amount !== price)) return batchError("cumulative_amount_mismatch");
   }
   async function setupTransaction(context: VerifyContext | SettleContext, data: BatchInput) {
-    if (!data.transaction || !treasury) return batchError("deposit_payload");
-    const terms = batchTerms(context.payment.accepted, network);
-    if (!data.state) await checkOpenSlot(connection, data.binding.slot);
+    if (!data.transaction || !treasury) return batchError("setup_transaction");
+    const terms = batchTerms(agreed(context), network);
+    if (!data.state) await batchCheck("setup_transaction", () => checkOpenSlot(connection, data.binding.slot));
     const instruction = data.state ? topUpInstruction(data.binding, data.deposit) : openInstruction(data.binding, data.deposit);
-    const tx = inspectSetup(data.transaction, data.binding, instruction, terms.memo,
-      data.state ? undefined : receiverMemo(terms.receiverAuthorizer));
+    const tx = await batchCheck("setup_transaction", () => inspectSetup(data.transaction, data.binding, instruction, terms.memo,
+      data.state ? undefined : receiverMemo(terms.receiverAuthorizer)));
     if (!await connection.isBlockhashValid(tx.message.recentBlockhash, { commitment: "confirmed" }).then((r) => r.value)) {
-      return batchError("blockhash");
+      return batchError("setup_transaction");
     }
-    await checkPayoutAccounts(connection, data.binding, treasury);
+    await batchCheck("settlement_simulation", () => checkPayoutAccounts(connection, data.binding, treasury));
     const source = associatedTokenAddress(data.binding.mint, data.binding.payer, data.binding.tokenProgram);
     const account = await connection.getAccountInfo(source, "confirmed");
-    if (!account || account.data.length < 165 || account.data.readBigUInt64LE(64) < data.deposit) return batchError("deposit_insufficient");
+    if (!account || account.data.length < 165 || account.data.readBigUInt64LE(64) < data.deposit) return batchError("settlement_simulation");
     const fee = await connection.getFeeForMessage(tx.message, "confirmed");
-    if (fee.value === null) return batchError("blockhash");
+    if (fee.value === null) return batchError("setup_transaction");
     let cost = fee.value;
     if (!data.state) {
       const accountSize = data.binding.tokenProgram.equals(TOKEN_2022_PROGRAM_ID) ? 170 : 165;
       cost += await connection.getMinimumBalanceForRentExemption(256, "confirmed");
       cost += await connection.getMinimumBalanceForRentExemption(accountSize, "confirmed");
     }
-    if (await connection.getBalance(data.binding.feePayer, "confirmed") < cost) return batchError("sponsor_balance");
-    const simulation = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
-    if (simulation.value.err) return batchError("simulation_failed");
+    if (await connection.getBalance(data.binding.feePayer, "confirmed") < cost) return batchError("settlement_simulation");
+    await simulate(tx);
     return tx;
+  }
+  async function simulate(tx: VersionedTransaction): Promise<void> {
+    const simulation = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
+    if (simulation.value.err) return batchError("settlement_simulation");
   }
   async function create(context: CreateContext) {
     const req = context.requirements, t = batchTerms(req, network);
     if (!options.wallet || !options.payerSigner) return batchError("wallet_unavailable");
+    const versions = req.extra?.transactionVersions === undefined ? [0] : req.extra.transactionVersions;
+    if (!Array.isArray(versions) || !versions.includes(0)) throw new PaymentError("unsupported_transaction_version");
     if (t.operator && !options.trustedOperators?.includes(t.operator.toBase58())) return batchError("operator_untrusted");
     await checkNetwork(options); await checkMint(connection, publicKey(req.asset), t.tokenProgram);
     const previous = await options.clientChannel?.(req);
@@ -218,7 +238,7 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     const config = previous ? parseBatchConfig(previous.config, req, network) : parseBatchConfig({
       payer: options.wallet.address.toBase58(), payerAuthorizer: t.operator?.toBase58() ?? signer.address.toBase58(),
       receiver: req.payTo, receiverAuthorizer: t.receiverAuthorizer.toBase58(), token: req.asset,
-      withdrawDelay: t.grace, salt: BigInt("0x" + randomHex(8)).toString(), openSlot: await connection.getSlot("confirmed"),
+      withdrawDelay: t.grace, salt: BigInt("0x" + randomHex(8)).toString(), openSlot: await chooseOpenSlot(connection, req.extra?.recentSlot),
       ...(t.operator ? { voucherSigner: "server" } : {}),
     }, req, network);
     if (!options.wallet.address.equals(publicKey(config.payer)) ||
@@ -229,7 +249,8 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     let charged = previous ? u64(previous.charged) : state?.settled ?? 0n;
     if (charged < (state?.settled ?? 0n) || charged > (state?.deposit ?? 0n)) return batchError("channel_state");
     const correction = req.extra?.channelState, proof = req.extra?.voucherState;
-    if (correction !== undefined || proof !== undefined) {
+    if (correction !== undefined && proof === undefined) charged = state?.settled ?? 0n;
+    else if (proof !== undefined) {
       if (!isObject(correction) || !publicKey(correction.channelId).equals(id) || !isObject(proof)) return batchError("channel_state");
       charged = u64(correction.chargedCumulativeAmount);
       if (t.operator && charged > (previous ? u64(previous.charged) : 0n) +
@@ -247,8 +268,9 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     else payload.voucher = await signBatchVoucher(signer, id, ceiling);
     if (state && state.deposit >= ceiling) return { payload: { ...payload, type: t.operator ? "authorization" : "voucher" } };
     const needed = ceiling - (state?.deposit ?? 0n), target = req.extra?.minDeposit === undefined ? needed : u64(req.extra.minDeposit);
-    const deposit = target > needed ? target : needed;
-    if (!options.maxDeposit || deposit > u64(options.maxDeposit)) return batchError("deposit_limit");
+    const limit = u64(options.maxDeposit ?? "0");
+    if (needed > limit) return batchError("deposit_limit");
+    const deposit = target < needed ? needed : target < limit ? target : limit;
     if (!state) await checkOpenSlot(connection, binding.slot);
     const ix = state ? topUpInstruction(binding, deposit) : openInstruction(binding, deposit);
     const transaction = await buildSetup(connection, binding, ix, options.wallet, t.memo, state ? undefined : receiverMemo(t.receiverAuthorizer));
@@ -256,11 +278,11 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
   }
   async function verify(context: VerifyContext) {
     const data = await inspect(context, false);
+    admit(data, agreed(context));
     if (data.type === "deposit") await setupTransaction(context, data);
-    if (data.type === "refund" && context.payment.payload.transaction !== undefined) {
-      const tx = await refundTransaction(context, data);
-      const simulation = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
-      if (simulation.value.err) return batchError("simulation_failed");
+    if (data.type === "refund") {
+      if (context.payment.payload.transaction !== undefined) await simulate(await refundTransaction(context, data));
+      else if (treasury) await batchCheck("settlement_simulation", () => checkPayoutAccounts(connection, data.binding, treasury));
     }
     return { isValid: true, payer: data.config.payer, extra: batchState(data.id, data.state) };
   }
@@ -275,7 +297,8 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     let closeAuthorization;
     if (options.receiverSigner) {
       if (!options.receiverSigner.address.equals(t.receiverAuthorizer)) return batchError("receiver_authorizer_mismatch");
-      const validBefore = now() + context.requirements.maxTimeoutSeconds;
+      // Facilitators reject a deadline past their own window, so leave room for a slower clock.
+      const validBefore = now() + Math.ceil(context.requirements.maxTimeoutSeconds / 2);
       const message = await closeMessage(network, t.feePayer, id, u64(parsed.maxClaimableAmount), validBefore);
       const signature = bs58.encode(await options.receiverSigner.signMessage(message));
       verifySignature(t.receiverAuthorizer, message, signature);
@@ -295,122 +318,190 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     const t = batchTerms(context.requirements, network);
     verifySignature(receiver, await closeMessage(network, t.feePayer, id, amount, Number(value.validBefore)), value.signature);
   }
-  async function claimOnce(key: string): Promise<void> {
-    if (!store) return batchError("store_required");
-    if (!await store.claim("batch:" + network + ":" + key, now() + 120)) throw new PaymentError("duplicate_settlement");
+  async function submit(key: string, detail: string, steps: Pick<SubmitOnce, "check" | "build" | "confirm" | "allowPayerSignature">): Promise<Submission> {
+    if (!sponsor || !store) return batchError("sponsor_unavailable");
+    return submitOnce({ connection, sponsor, store, key: "batch:" + network + ":" + key, detail, now: now(), retention: 600, ...steps });
   }
-  async function send(instructions: TransactionInstruction[]): Promise<Settlement> {
-    if (!sponsor) return batchError("sponsor_unavailable");
-    const tx = await buildTransaction(connection, sponsor.address, instructions);
-    const simulation = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
-    if (simulation.value.err) return batchError("simulation_failed");
-    const result = await signAndSubmit(connection, sponsor, tx);
-    return { success: result.confirmed, transaction: result.signature, network, ...(result.confirmed ? {} : { errorReason: "settlement_pending" }) };
+  async function build(instructions: TransactionInstruction[]): Promise<VersionedTransaction> {
+    const tx = await buildTransaction(connection, sponsor!.address, instructions);
+    await simulate(tx);
+    return tx;
+  }
+  function unconfirmed(sent: Submission): Settlement {
+    return { success: false, transaction: sent.signature, network, errorReason: sent.state === "pending" ? "settlement_pending" : "transaction_failed" };
+  }
+  async function messageHash(encoded: unknown, code: string): Promise<string> {
+    if (typeof encoded !== "string") return batchError(code);
+    let message: Uint8Array;
+    try { message = VersionedTransaction.deserialize(Buffer.from(encoded, "base64")).message.serialize(); }
+    catch { return batchError(code); }
+    return sha256(new Uint8Array(message));
   }
   async function refundTransaction(context: VerifyContext | SettleContext, data: BatchInput) {
-    const value = context.payment.payload.transaction, t = batchTerms(context.payment.accepted, network);
-    if (typeof value !== "string" || !data.state || data.state.status !== 0) return batchError("close_state");
     let bound: string | undefined;
     try { bound = await identities?.get(identityKey(data.id, "receiver")); } catch { return batchError("receiver_binding_unavailable"); }
     if (bound) return batchError("close_state");
-    const tx = inspectSetup(value, data.binding, requestCloseInstruction(data.id, data.binding.payer), t.memo, undefined, true);
-    if (!await connection.isBlockhashValid(tx.message.recentBlockhash, { commitment: "confirmed" }).then((r) => r.value)) return batchError("blockhash");
+    const tx = await batchCheck("refund_transaction", () => inspectSetup(context.payment.payload.transaction, data.binding,
+      requestCloseInstruction(data.id, data.binding.payer), batchTerms(agreed(context), network).memo, undefined, "optional"));
+    if (!await connection.isBlockhashValid(tx.message.recentBlockhash, { commitment: "confirmed" }).then((r) => r.value)) return batchError("refund_transaction");
     return tx;
   }
+  /** Seals a channel at a voucher and pays it out in one transaction. */
+  async function close(type: "refund" | "seal", data: Pick<BatchInput, "binding" | "config" | "id" | "state">, voucher: BatchVoucher,
+    check: () => Promise<void>): Promise<Settlement> {
+    if (!treasury || !sponsor) return batchError("sponsor_unavailable");
+    const { binding, id, state } = data, amount = u64(voucher.maxClaimableAmount), payer = data.config.payer;
+    const sent = await submit("close:" + id.toBase58() + ":" + amount, type, { check, build() {
+      const advances = amount > state!.settled, instructions: TransactionInstruction[] = [];
+      if (advances) instructions.push(ed25519VoucherInstruction(binding.authorizer, decodeSignature(voucher.signature), voucherMessage(id, amount, 0)));
+      instructions.push(sealInstruction(id, sponsor.address, advances), distributeInstruction(binding, treasury));
+      return build(instructions);
+    } });
+    if (!sent.transaction) return unconfirmed(sent);
+    const owner = type === "seal" ? binding.receiver : binding.payer;
+    const moved = binding.receiver.equals(binding.payer) || binding.receiver.equals(treasury) ? undefined
+      : receivedAmount(sent.transaction, binding.mint, owner, binding.tokenProgram);
+    if (moved === undefined) return ambiguous(sent, payer);
+    return { success: true, transaction: sent.signature, network, amount: moved.toString(), payer,
+      extra: { channelState: batchState(id, state && { ...state, status: 3, settled: amount, payout: amount }) } };
+  }
+  function ambiguous(sent: Submission, payer?: string): Settlement {
+    return { success: false, transaction: sent.signature, network, errorReason: "invalid_batch_settlement_svm_payout_attribution_ambiguous", ...(payer ? { payer } : {}) };
+  }
   async function refund(context: SettleContext, data: BatchInput): Promise<Settlement> {
-    const t = batchTerms(context.payment.accepted, network);
-    if (!data.state || !sponsor || !treasury) return batchError("close_state");
-    const p = context.payment.payload;
+    const req = agreed(context), p = context.payment.payload;
     if (p.transaction !== undefined) {
-      const tx = await refundTransaction(context, data);
-      await claimOnce("refund:" + await sha256(new Uint8Array(tx.message.serialize())));
-      const simulation = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
-      if (simulation.value.err) return batchError("simulation_failed");
-      const sent = await signAndSubmit(connection, sponsor, tx, true);
-      const state = await getChannel(connection, data.id);
-      if (!sent.confirmed || state?.status !== 2) return { success: false, transaction: sent.signature, network, errorReason: "settlement_pending" };
-      return { success: true, transaction: sent.signature, network, amount: "0", payer: data.config.payer,
+      let tx: VersionedTransaction, state: ChannelState | undefined;
+      const sent = await submit("refund:" + await messageHash(p.transaction, "refund_transaction"), data.id.toBase58(), { allowPayerSignature: true,
+        async check() { admit(data, req); tx = await refundTransaction(context, data); await simulate(tx); },
+        async build() { return tx; },
+        async confirm() { state = await getChannel(connection, data.id); return !state || state.status !== 0; } });
+      if (sent.state !== "confirmed") return unconfirmed(sent);
+      return { success: true, transaction: sent.signature, network, amount: "", payer: data.config.payer,
         extra: { channelState: batchState(data.id, state) } };
     }
-    if (!data.voucher) return batchError("voucher_payload");
-    const amount = u64(data.voucher.maxClaimableAmount);
-    await closeAuthorization(context, data.id, amount, t.receiverAuthorizer);
-    await checkPayoutAccounts(connection, data.binding, treasury);
-    await claimOnce("close:" + data.id.toBase58() + ":" + amount);
-    const instructions: TransactionInstruction[] = [];
-    if (amount > data.state.settled) instructions.push(ed25519VoucherInstruction(data.binding.authorizer,
-      decodeSignature(data.voucher.signature), voucherMessage(data.id, amount, 0)));
-    instructions.push(sealInstruction(data.id, sponsor.address, amount > data.state.settled), distributeInstruction(data.binding, treasury));
-    const result = await send(instructions);
-    return { ...result, amount: (data.state.deposit - amount).toString(), payer: data.config.payer,
-      ...(result.success ? { extra: { channelState: batchState(data.id, await getChannel(connection, data.id)) } } : {}) };
+    if (!data.voucher) return batchError("voucher_signature");
+    await closeAuthorization(context, data.id, u64(data.voucher.maxClaimableAmount), batchTerms(req, network).receiverAuthorizer);
+    return close("refund", data, data.voucher, async () => {
+      admit(data, req);
+      if (treasury) await batchCheck("settlement_simulation", () => checkPayoutAccounts(connection, data.binding, treasury));
+    });
   }
   async function operation(context: SettleContext): Promise<Settlement> {
-    const req = context.payment.accepted, p = context.payment.payload, type = p.type as "claim" | "settle" | "seal";
+    const req = agreed(context), p = context.payment.payload, type = p.type as "claim" | "settle" | "seal";
     if (!await options.authorizeOperation?.(type, req) || !sponsor || !treasury) return batchError("operation_unauthorized");
     await checkNetwork(options);
     const t = batchTerms(req, network);
+    if (!t.feePayer.equals(sponsor.address)) return batchError("fee_payer_mismatch");
     const entries = type === "seal" ? [p] : type === "claim" ? p.claims : p.channels;
     const max = type === "claim" ? maxClaims : type === "settle" ? maxSettles : 1;
     if (!Array.isArray(entries) || !entries.length || entries.length > max) return batchError("payload_type");
-    const seen = new Set<string>(), instructions: TransactionInstruction[] = [];
-    const results: { id: PublicKey; state: ChannelState }[] = [];
-    let total = 0n;
+    await batchCheck("token_program", () => checkMint(connection, publicKey(req.asset), t.tokenProgram));
+    const held: [string, string][] = [];
+    const items: { config: BatchChannelConfig; binding: ChannelBinding; id: PublicKey; state?: ChannelState; voucher?: BatchVoucher }[] = [];
     for (const entry of entries) {
       if (!isObject(entry)) return batchError("payload_type");
-      const config = parseBatchConfig(entry.channelConfig, req, network);
-      const { binding, id, state } = await configState(config, req);
-      if (!publicKey(entry.channelId).equals(id) || seen.has(id.toBase58()) || !state) return batchError("channel_state");
-      seen.add(id.toBase58()); results.push({ id, state });
-      await identity(context, id, t.receiverAuthorizer, false, type === "seal");
-      await checkMint(connection, binding.mint, binding.tokenProgram);
-      if (type === "claim" || type === "seal") {
-        const voucher = parseBatchVoucher(entry.voucher, id, binding.authorizer), amount = u64(voucher.maxClaimableAmount);
-        if (amount < state.settled || amount > state.deposit || (type === "claim" && (state.status !== 0 || amount === state.settled))) {
-          return batchError("cumulative_amount_mismatch");
-        }
-        if (type === "seal") {
-          if (state.status !== 2 || BigInt(now()) >= state.closureStartedAt + BigInt(state.grace)) return batchError("close_state");
-          await closeAuthorization(context, id, amount, t.receiverAuthorizer);
-        }
-        if (amount > state.settled) instructions.push(ed25519VoucherInstruction(binding.authorizer,
-          decodeSignature(voucher.signature), voucherMessage(id, amount, 0)));
-        instructions.push(type === "claim" ? settleInstruction(id) : sealInstruction(id, sponsor.address, amount > state.settled));
-      } else {
-        if ((state.status !== 0 && state.status !== 1) || (state.status === 0 && state.settled === state.payout)) {
-          return batchError("cumulative_amount_mismatch");
-        }
-        await checkPayoutAccounts(connection, binding, treasury);
-        instructions.push(distributeInstruction(binding, treasury)); total += state.settled - state.payout;
-      }
+      const config = parseBatchConfig(entry.channelConfig, req, network), { binding, id, state } = await configState(config, req);
+      if (!publicKey(entry.channelId).equals(id)) return batchError("channel_id_mismatch");
+      if (items.some((item) => item.id.equals(id))) return batchError("payload_type");
+      if (type === "claim" && options.delegatedReceiver?.equals(t.receiverAuthorizer)) await identity(context, id, t.receiverAuthorizer);
+      items.push({ config, binding, id, ...(state ? { state } : {}), ...(type === "settle" ? {} : { voucher: parseBatchVoucher(entry.voucher, id, binding.authorizer) }) });
     }
-    const key = type + ":" + results.map(({ id, state }) => id.toBase58() + ":" + state.settled + ":" + state.payout).sort().join(",");
-    await claimOnce(key);
-    const result = await send(instructions);
-    if (!result.success) return result;
-    const states = await Promise.all(results.map(async ({ id }) => batchState(id, await getChannel(connection, id))));
-    return { ...result, amount: type === "settle" ? total.toString() : "",
-      extra: { channelStates: states, ...(type === "claim" ? { accepts: states.map((s) => ({ channelId: s.channelId, totalClaimed: s.totalClaimed })) } : {}) } };
+    async function present(): Promise<void> {
+      if (items.every((item) => item.state)) return;
+      const slot = BigInt(await connection.getSlot("confirmed"));
+      if (items.some((item) => !item.state && slot <= item.binding.slot + OPEN_SLOT_WINDOW)) return batchError("channel_state");
+      throw new StateError("channel_state");
+    }
+    try {
+      if (type === "seal") {
+        const [item] = items as [typeof items[0]], amount = u64(item.voucher!.maxClaimableAmount);
+        await closeAuthorization(context, item.id, amount, t.receiverAuthorizer);
+        return await close("seal", item, item.voucher!, async () => {
+          await present();
+          const state = item.state!;
+          if (state.status !== 2 || BigInt(now()) >= state.closureStartedAt + BigInt(state.grace) ||
+              amount < state.settled || amount > state.deposit) throw new StateError("close_state");
+        });
+      }
+      const keys = items.map(({ id, state, voucher }) => id.toBase58() + ":" + (voucher ? voucher.maxClaimableAmount
+        : (state && state.status !== 0 ? "sealed:" : "") + state?.settled)).sort();
+      const release = async () => { for (const [key, token] of held.splice(0)) await store!.release(key, token); };
+      const sent = await submit(type + ":" + keys.join(","), type, {
+        async check() {
+          await present();
+          for (const { state, voucher } of items) {
+            if (!voucher) {
+              if (state!.status === 2) return batchError("channel_closing");
+              if (state!.status === 3 || (state!.status === 0 && state!.settled === state!.payout)) throw new StateError("cumulative_amount_mismatch");
+              continue;
+            }
+            if (state!.status === 2) return batchError("channel_closing");
+            if (state!.status !== 0) throw new StateError("channel_state");
+            if (u64(voucher.maxClaimableAmount) > state!.deposit) return batchError("cumulative_exceeds_deposit");
+            if (u64(voucher.maxClaimableAmount) <= state!.settled) throw new StateError("cumulative_amount_mismatch");
+          }
+          // Another batch may hold some of the same channels.
+          for (const item of keys) {
+            const key = "batch:" + network + ":" + type + ":channel:" + item, token = await store!.claim(key, now(), now() + 120);
+            if (!token) throw new PaymentError("duplicate_settlement");
+            held.push([key, token]);
+          }
+        },
+        build: () => build(items.flatMap(({ binding, id, voucher }) => voucher
+          ? [ed25519VoucherInstruction(binding.authorizer, decodeSignature(voucher.signature), voucherMessage(id, u64(voucher.maxClaimableAmount), 0)), settleInstruction(id)]
+          : [distributeInstruction(binding, treasury)])
+          // Two payouts of one channel under the same blockhash would otherwise be the same transaction.
+          .concat(type === "settle" ? new TransactionInstruction({ programId: MEMO_PROGRAM, keys: [], data: Buffer.from(randomHex(16)) }) : [])),
+      }).catch(async (error) => { await release(); throw error; });
+      if (!sent.transaction) await release();
+      if (!sent.transaction) return unconfirmed(sent);
+      const states = await landedStates(items, type);
+      const extra = states ? { channelStates: states } : {};
+      if (type === "claim") return { success: true, transaction: sent.signature, network, amount: "",
+        extra: { ...extra, accepts: items.map(({ id, voucher }) => ({ channelId: id.toBase58(), totalClaimed: voucher!.maxClaimableAmount })) } };
+      const receiver = publicKey(req.payTo), shared = items.some(({ binding, state }) => state?.status !== 0 && (receiver.equals(binding.payer) || receiver.equals(treasury)));
+      const paid = shared ? undefined : receivedAmount(sent.transaction as VersionedTransactionResponse, publicKey(req.asset), receiver, t.tokenProgram);
+      if (paid === undefined) return ambiguous(sent);
+      return { success: true, transaction: sent.signature, network, amount: paid.toString(), extra: { ...extra, channels: items.map(({ id }) => id.toBase58()) } };
+    } catch (error) {
+      if (!(error instanceof StateError)) throw error;
+      return { success: false, transaction: "", network, errorReason: error.code, extra: { channelStates: items.map(({ id, state }) => batchState(id, state)) } };
+    }
+  }
+  /** Reads the channels after a confirmed redemption, or nothing while the node still shows them as they were. */
+  async function landedStates(items: { id: PublicKey; state?: ChannelState; voucher?: BatchVoucher }[], type: "claim" | "settle") {
+    for (let i = 0; i < 5; i++) {
+      if (i) await new Promise<void>((resolve) => setTimeout(resolve, 400));
+      try {
+        const states = await Promise.all(items.map(({ id }) => getChannel(connection, id)));
+        if (states.every((state, j) => !state || (type === "claim" ? state.settled >= u64(items[j]!.voucher!.maxClaimableAmount)
+          : state.status === 3 || state.payout >= (items[j]!.state?.settled ?? 0n)))) return states.map((state, j) => batchState(items[j]!.id, state));
+      } catch { /* The next read may succeed. */ }
+    }
+    return undefined;
   }
   async function settle(context: SettleContext): Promise<Settlement> {
     const type = context.payment.payload.type;
     if (type === "claim" || type === "settle" || type === "seal") return operation(context);
     const data = await inspect(context, true);
     if (data.type === "refund") return refund(context, data);
-    if (data.type !== "deposit") return batchError("server_managed_settlement_required");
-    if (!sponsor || !sponsor.address.equals(data.binding.feePayer)) return batchError("fee_payer");
-    const tx = await setupTransaction(context, data);
-    if (!data.state) await bindOpen(context, data.id, batchTerms(context.payment.accepted, network).receiverAuthorizer);
-    await claimOnce("deposit:" + await sha256(new Uint8Array(tx.message.serialize())));
-    const sent = await signAndSubmit(connection, sponsor, tx, true);
-    if (!sent.confirmed) return { success: false, transaction: sent.signature, network, errorReason: "settlement_pending" };
-    const state = await getChannel(connection, data.id);
-    if (!state || state.status !== 0 || state.deposit !== (data.state?.deposit ?? 0n) + data.deposit) {
-      return { success: false, transaction: sent.signature, network, errorReason: "settlement_pending" };
-    }
-    await checkChannel(state, data.binding);
-    return { success: true, transaction: sent.signature, network, amount: data.deposit.toString(), payer: data.config.payer,
-      extra: { channelState: batchState(data.id, state) } };
+    if (data.type !== "deposit") return batchError("payload_type");
+    let tx: VersionedTransaction, state: ChannelState | undefined, target = data.deposit;
+    const sent = await submit("deposit:" + await messageHash(data.transaction, "setup_transaction"), data.id.toBase58() + ":" + data.deposit, { allowPayerSignature: true,
+      async check() {
+        admit(data, agreed(context));
+        tx = await setupTransaction(context, data);
+        if (!data.state) await bindOpen(context, data.id, batchTerms(agreed(context), network).receiverAuthorizer);
+        target += data.state?.deposit ?? 0n;
+      },
+      async build() { return tx; },
+      async confirm() { state = await getChannel(connection, data.id); return !!state && state.deposit >= target; } });
+    if (sent.state !== "confirmed") return unconfirmed(sent);
+    const extra = { channelState: batchState(data.id, state) };
+    try { await checkChannel(state!, data.binding); if (state!.status !== 0) return batchError("channel_state"); }
+    catch { return { success: false, transaction: sent.signature, network, errorReason: "invalid_batch_settlement_svm_channel_state", extra }; }
+    return { success: true, transaction: sent.signature, network, amount: data.deposit.toString(), payer: data.config.payer, extra };
   }
   async function acceptSettlement(payment: PaymentPayload, settlement: Settlement) {
     const req = payment.accepted, t = batchTerms(req, network);
@@ -434,6 +525,7 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
       ...(sponsor ? { feePayer: sponsor.address.toBase58() } : {}),
       ...(options.delegatedReceiver ? { receiverAuthorizer: options.delegatedReceiver.toBase58() } : {}) } },
     ...(sponsor ? { signerAddresses: [sponsor.address.toBase58()] } : {}),
+    dynamicExtra: redemptionHints, errorCodes: { flow: "invalid_batch_settlement_svm_payment_flow" },
     create, verify, prepareSettlement: prepare, settle, acceptSettlement,
   };
 }
@@ -474,8 +566,8 @@ export async function reclaimChannels(
   }
   const tx = await buildTransaction(connection, sponsor.address, instructions);
   const simulation = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
-  if (simulation.value.err) return batchError("simulation_failed");
+  if (simulation.value.err) return batchError("settlement_simulation");
   const result = await signAndSubmit(connection, sponsor, tx);
-  if (!result.confirmed) throw new PaymentError("settlement_pending", result.signature);
+  if (result.state !== "confirmed") throw new PaymentError(result.state === "pending" ? "settlement_pending" : "transaction_failed", result.signature);
   return result.signature;
 }

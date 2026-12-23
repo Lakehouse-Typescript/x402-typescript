@@ -16,37 +16,46 @@ const address = (value) => {
 };
 
 function setup(policy = () => true) {
-  const state = { submits: 0, quotes: 0, status: "SUCCESS", request: null, quote: null, txState: "final",
-    amount: "110", now: 1_800_000_000, before: 0, after: 0, claims: new Set() };
+  const state = { submits: 0, quotes: 0, status: "SUCCESS", request: null, quote: null, txState: "final", amountOut: "100",
+    amount: "110", now: 1_800_000_000, before: 0, after: 0, claims: new Set(), retained: 0, down: false };
   const proof = { network: networkId, modes: ["instrument"], canonicalAddress: address,
     canonicalAsset: (value) => { if (value !== "USDC") throw new Error("asset"); return value; },
     canonicalTransaction: (value) => { if (value !== "tx1") throw new Error("hash"); return value; },
     async submit(req) { state.submits++; assert.equal(req.payTo, "deposit"); return { transactionId: "tx1", payer: "buyer" }; },
-    async transaction() { return { state: state.txState, blockTime: state.now - 1,
+    async transaction() { return { state: state.txState, blockTime: state.blockTime ?? state.now - 1,
       transfers: [{ asset: "USDC", from: "buyer", to: "deposit", amount: state.amount }] }; },
   };
   const api = {
-    async tokens() { return ["origin-id", "destination-id"]; },
+    async tokens() { if (state.down) throw new TypeError("fetch failed"); return ["origin-id", "destination-id"]; },
     async quote(request) {
+      if (state.quoteError) throw state.quoteError;
       state.quotes++; state.request = request;
       state.quote = { amountIn: "110", minAmountIn: "105", amountOut: "100", depositAddress: "deposit" };
-      return { quoteRequest: request, quote: state.quote };
+      return { quoteRequest: request, quote: state.badQuote ?? state.quote };
     },
-    async status() { return { status: state.status, quoteResponse: { quoteRequest: state.request, quote: state.quote },
-      swapDetails: { amountOut: "100", destinationChainTxHashes: [{ hash: "destination-tx" }] } }; },
+    async status() {
+      if (state.down) throw new TypeError("fetch failed");
+      return { status: state.status, quoteResponse: { quoteRequest: state.request, quote: state.quote },
+        swapDetails: { amountOut: state.amountOut, destinationChainTxHashes: [{ hash: "destination-tx" }] } };
+    },
     async notify() {},
   };
-  const facilitator = new PaymentFacilitator().register(nearIntents({ network: proof, now: () => state.now, facilitator: {
+  const serve = (config = {}) => new PaymentFacilitator().register(nearIntents({ network: proof, now: () => state.now, facilitator: {
     api, keys: [{ id: "key1", secret: new Uint8Array(32).fill(42) }],
     assets: [{ network: networkId, asset: "USDC", oneClickId: "origin-id", canonicalAddress: address },
       { network: destination.network, asset: destination.asset, oneClickId: "destination-id", canonicalAddress: address }],
-    store: { async claim(key) { if (state.claims.has(key)) return false; state.claims.add(key); return true; } },
+    store: { async claim(key, until) {
+      if (state.claims.has(key)) return false;
+      state.claims.add(key); state.retained = until; return true;
+    } },
+    ...config,
   } }), [networkId]);
+  const facilitator = serve();
   const client = new PaymentClient({ policy }).register(nearIntents({ network: proof, now: () => state.now,
     client: { refundTo: "refund", beforeDeposit: async () => { state.before++; },
       afterDeposit: async () => { state.after++; } } }));
   const server = new ResourceServer(facilitator).register(nearIntents({ network: proof, now: () => state.now }));
-  return { state, api, facilitator, client, server };
+  return { state, api, facilitator, client, server, serve };
 }
 
 async function quote(client, facilitator) {
@@ -127,4 +136,61 @@ test("1Click HTTP uses authenticated endpoints and caches token metadata", async
   await api.status("deposit", "memo");
   assert.equal(calls.length, 2);
   assert.match(calls[1][0], /depositMemo=memo/);
+});
+
+async function deposit(context) {
+  const { result: { extra: x } } = await quote(context.client, context.facilitator);
+  const quoted = { ...terms, payTo: x.depositAddress, amount: x.amountIn,
+    extra: { ...terms.extra, operationToken: x.operationToken, refundDeadline: x.refundDeadline } };
+  return { payment: await context.client.create({ ...challenge, accepts: [quoted] }), expiry: Number(x.operationToken.split(".")[1]) };
+}
+
+test("NEAR Intents advertises its binding mode and slippage limits", async () => {
+  const { facilitator } = setup();
+  assert.deepEqual((await facilitator.supported()).kinds[0].extra, {
+    "transaction-proof": { bindingModes: ["instrument"] }, "near-intents": { slippageTolerance: { min: 10, max: 300, default: 50 } } });
+});
+
+test("NEAR Intents follows the delivery status of a deposit confirmed after the refund deadline", async () => {
+  const context = setup(), { state, facilitator } = context;
+  const { payment, expiry } = await deposit(context);
+  state.now += 600; state.blockTime = state.now - 100;
+  state.status = "REFUNDED";
+  const refunded = await facilitator.settle(payment, terms);
+  assert.deepEqual([refunded.errorReason, refunded.extra?.status], ["invalid_exact_near_intents_payment_failed", "REFUNDED"]);
+  state.status = "SUCCESS";
+  assert.equal((await facilitator.settle(payment, terms)).success, true);
+  assert.ok(state.retained >= expiry + 60, "The consumed key outlives the credential and the clock skew");
+});
+
+test("NEAR Intents settles delivered payments after an outage or a configuration change", async () => {
+  const context = setup(), { state, facilitator, serve } = context;
+  const { payment } = await deposit(context);
+  state.down = true;
+  const pending = await facilitator.settle(payment, terms);
+  assert.deepEqual([pending.errorReason, pending.transaction], ["settlement_pending", "tx1"]);
+  state.down = false; state.amountOut = "99";
+  assert.equal((await facilitator.settle(payment, terms)).errorReason, "invalid_exact_near_intents_quote_mismatch");
+  state.amountOut = "100";
+  const changed = serve({ slippage: { min: 100, max: 200, default: 100 }, appFees: [{ recipient: "fees", fee: 5 }], referral: "partner" });
+  const settled = await changed.settle(payment, terms);
+  assert.equal(settled.success, true, JSON.stringify(settled));
+  const surplus = setup(), delivered = await deposit(surplus);
+  surplus.state.amountOut = "101";
+  assert.equal((await surplus.facilitator.settle(delivered.payment, terms)).errorReason, undefined);
+});
+
+test("NEAR Intents reports invalid quote requests and missing quotes", async () => {
+  const { state, client, facilitator } = setup();
+  const payment = await client.create(challenge);
+  const reason = async (input = payment, req = terms) => (await facilitator.settle(input, req)).errorReason;
+  assert.equal(await reason({ ...payment, payload: { ...payment.payload, refundTo: "nowhere" } }), "invalid_exact_near_intents_quote_request");
+  const split = { ...terms, extra: { ...terms.extra, splits: [{ payTo: "buyer", amount: "1" }] } };
+  assert.equal(await reason({ ...payment, accepted: split }, split), "unsupported_payment_splits");
+  state.badQuote = { amountOut: "100" };
+  assert.equal(await reason(), "invalid_exact_near_intents_quote_unavailable");
+  state.quoteError = new TypeError("fetch failed");
+  assert.equal(await reason(), "invalid_exact_near_intents_quote_unavailable");
+  state.down = true;
+  assert.equal(await reason(), "invalid_exact_near_intents_quote_unavailable");
 });

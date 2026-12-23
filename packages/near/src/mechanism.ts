@@ -4,7 +4,7 @@ import { actionCreators, createTransaction, DelegateAction, encodeDelegateAction
 import { baseDecode, baseEncode } from "@near-js/utils";
 import { MemorySettlementStore, PaymentError } from "@x402-typescript/core";
 import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
-import { accountId, base64, decodeDelegate, digest, fail, transferArgs, unsigned, verifyDelegate } from "./codec.js";
+import { accountId, base64, decodeDelegate, digest, fail, transferArgs, unbase64, unsigned, verifyDelegate } from "./codec.js";
 import { NearRpcError } from "./transport.js";
 import type { NearTransport } from "./transport.js";
 
@@ -30,9 +30,12 @@ export interface NearOptions {
   pollIntervalMs?: number;
 }
 
+type Relayed = { hash: string; sender: string; asset: string; nonce: string; transaction: string };
+
 function terms(req: PaymentRequirements, network: Network) {
   if (req.scheme !== "exact" || req.network !== network || !Number.isSafeInteger(req.maxTimeoutSeconds) ||
       req.maxTimeoutSeconds < 1 || req.maxTimeoutSeconds > 86_400) return fail("requirements");
+  if (Array.isArray(req.extra?.splits) && req.extra.splits.length) throw new PaymentError("unsupported_payment_splits");
   const amount = unsigned(req.amount, 128);
   if (amount === 0n) return fail("amount");
   return { asset: accountId(req.asset), receiver: accountId(req.payTo), amount };
@@ -84,7 +87,8 @@ export function nearExact(options: NearOptions): Mechanism {
     if (!access.fullAccess || action.nonce <= access.nonce || action.nonce >= block.height * 1_000_000n) return fail("nonce");
     if (!await options.transport.hasCode(checked.terms.asset, block)) return fail("asset");
     const balance = await options.transport.view(checked.terms.asset, "ft_balance_of", { account_id: action.senderId }, block);
-    if (typeof balance !== "string" || unsigned(balance, 128) < checked.terms.amount) return fail("balance");
+    if (typeof balance !== "string") return fail("balance");
+    if (unsigned(balance, 128) < checked.terms.amount) throw new PaymentError("insufficient_funds");
     try {
       const storage = await options.transport.view(checked.terms.asset, "storage_balance_of", { account_id: checked.terms.receiver }, block);
       if (!storage || typeof storage !== "object" || Array.isArray(storage)) return fail("storage");
@@ -101,21 +105,30 @@ export function nearExact(options: NearOptions): Mechanism {
     if (token) return token;
     const reference = await store.reference(relayLock), resumed = await store.resume(relayLock, now());
     if (!resumed) throw new PaymentError("near_relayer_busy");
+    let free = false;
     try {
-      const previous = JSON.parse(reference ?? "") as { hash: string; sender: string; asset: string };
-      const outcome = await options.transport.outcome(previous.hash, relayAccount, previous.sender, previous.asset);
-      if (outcome === "pending") {
-        await store.markPending(relayLock, resumed, reference);
-        throw new PaymentError("near_relayer_busy");
+      const previous = JSON.parse(reference ?? "") as Relayed;
+      free = await options.transport.outcome(previous.hash, relayAccount, previous.sender, previous.asset) !== "pending" ||
+        (await options.transport.accessKey(relayAccount, relayKey!.toString(), await options.transport.snapshot())).nonce >= BigInt(previous.nonce);
+      if (!free) {
+        await rebroadcast(previous.hash);
+        free = await confirm(previous.hash, previous.sender, previous.asset) !== "pending";
       }
-      await store.release(relayLock, resumed);
-    } catch (error) {
-      if (await store.reference(relayLock) !== undefined) await store.markPending(relayLock, resumed, reference);
-      throw error;
+    } finally {
+      if (!free) await store.markPending(relayLock, resumed, reference);
     }
+    if (!free) throw new PaymentError("near_relayer_busy");
+    await store.release(relayLock, resumed);
     token = await store.claim(relayLock, now(), now() + 86_400);
     if (!token) throw new PaymentError("near_relayer_busy");
     return token;
+  }
+
+  async function rebroadcast(hash: string) {
+    try {
+      const relayed = JSON.parse(await store.reference(relayLock!) ?? "") as Relayed;
+      if (relayed.hash === hash) await options.transport.broadcast(unbase64(relayed.transaction, 65_536));
+    } catch { /* The transaction may already be included. */ }
   }
 
   async function releaseRelay(hash: string) {
@@ -153,6 +166,7 @@ export function nearExact(options: NearOptions): Mechanism {
   return {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization", "upfront"] } },
+    ...(relayAccount ? { signerAddresses: [relayAccount] } : {}),
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const t = terms(context.requirements, options.network), signer = options.signer;
@@ -181,6 +195,9 @@ export function nearExact(options: NearOptions): Mechanism {
       if (existing) {
         const token = await store.resume(checked.key, now());
         if (!token) throw new PaymentError("duplicate_settlement");
+        const status = await options.transport.outcome(existing, relayAccount, checked.decoded.action.senderId, checked.terms.asset)
+          .catch(() => "pending");
+        if (status === "pending") await rebroadcast(existing);
         return result(existing, checked, token, true);
       }
       const token = await store.claim(checked.key, now(), now() + context.requirements.maxTimeoutSeconds + 86_400);
@@ -202,11 +219,13 @@ export function nearExact(options: NearOptions): Mechanism {
         const bytes = encodeTransaction(tx), hash = baseEncode(await digest(bytes));
         const signature = await sign(relayer, await digest(bytes));
         const signed = new SignedTransaction({ transaction: tx, signature });
-        const reference = JSON.stringify({ hash, sender: checked.decoded.action.senderId, asset: checked.terms.asset });
+        const encoded = encodeTransaction(signed);
+        const reference = JSON.stringify({ hash, sender: checked.decoded.action.senderId, asset: checked.terms.asset,
+          nonce: String(access.nonce + 1n), transaction: base64(encoded) } satisfies Relayed);
         await store.markPending(relayLock, relayToken, reference);
         await store.markPending(checked.key, token, hash);
         submitted.push(time);
-        try { await options.transport.broadcast(encodeTransaction(signed)); }
+        try { await options.transport.broadcast(encoded); }
         catch { /* The node may have accepted the transaction. */ }
         return await result(hash, checked, token);
       } catch (error) {

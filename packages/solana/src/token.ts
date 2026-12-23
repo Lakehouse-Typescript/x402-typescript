@@ -16,6 +16,13 @@ export function mintDecimals(data: Buffer, program: PublicKey): number {
   if (data.length !== 82 && (data.length <= 165 || data[165] !== 1)) return invalid();
   return data[44]!;
 }
+/** A transfer fee withholds part of the amount from the recipient. */
+export function hasTransferFee(data: Buffer): boolean {
+  for (let pos = 166; pos + 4 <= data.length; pos += 4 + data.readUInt16LE(pos + 2)) {
+    if (data.readUInt16LE(pos) === 1) return pos + 112 > data.length || data.readUInt16LE(pos + 92) > 0 || data.readUInt16LE(pos + 110) > 0;
+  }
+  return false;
+}
 export function createAssociatedTokenAccountIdempotentInstruction(
   payer: PublicKey, account: PublicKey, owner: PublicKey, mint: PublicKey, program: PublicKey, associated: PublicKey,
 ): TransactionInstruction {

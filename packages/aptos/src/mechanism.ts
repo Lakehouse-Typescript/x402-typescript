@@ -145,7 +145,7 @@ export function aptosExact(options: AptosOptions): Mechanism {
     const raw = signed.raw_txn, sender = raw.sender.toStringLong();
     if (raw.chain_id.chainId !== chainId || sender === t.recipient || sender === t.feePayer ||
         raw.gas_unit_price < 1n || raw.gas_unit_price > maxPrice ||
-        raw.max_gas_amount < 1n || raw.max_gas_amount > maxGas) return fail("transaction");
+        raw.max_gas_amount < 1n || (t.feePayer && raw.max_gas_amount > maxGas)) return fail("transaction");
     if (t.feePayer && sponsorAddress !== t.feePayer) return fail("fee_payer");
     if (!(raw.payload instanceof TransactionPayloadEntryFunction)) return fail("function");
     const entry = raw.payload.entryFunction, module = entry.module_name;
@@ -172,7 +172,7 @@ export function aptosExact(options: AptosOptions): Mechanism {
     const expires = raw.expiration_timestamp_secs;
     const key = "aptos:" + options.network + ":" + paymentKey(raw.bcsToBytes(), t.feePayer);
     const pending = await store.isPending(key, now);
-    if (expires > BigInt(now + req.maxTimeoutSeconds) ||
+    if (expires > BigInt(now + req.maxTimeoutSeconds + 30) ||
         expires + (pending ? 120n : 0n) <= BigInt(now + (pending ? 0 : minimum))) return fail("expiration");
     const account = await options.transport.account(sender);
     if (!pending && raw.sequence_number !== account.sequence) return fail("sequence");
@@ -189,7 +189,9 @@ export function aptosExact(options: AptosOptions): Mechanism {
   type Checked = Awaited<ReturnType<typeof offline>>;
 
   async function simulate(checked: Checked) {
-    if (checked.mode === "primary" && await options.transport.balance(checked.sender, checked.asset) < checked.amount) return fail("balance");
+    if (checked.mode === "primary" && await options.transport.balance(checked.sender, checked.asset) < checked.amount) {
+      throw new PaymentError("insufficient_funds");
+    }
     const dummy = new AccountAuthenticatorNoAccountAuthenticator();
     const bytes = generateSignedTransaction({ transaction: checked.transaction, senderAuthenticator: dummy,
       ...(checked.feePayer ? { feePayerAuthenticator: dummy } : {}) });

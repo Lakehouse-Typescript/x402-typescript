@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
 import { evmMechanism, viemTransport } from "@x402-typescript/evm";
-import { nodeRequest, paymentHandler, writeNodeResponse } from "@x402-typescript/http";
+import { nodeRoute, paymentHandler } from "@x402-typescript/http";
 import { createPublicClient, createWalletClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { required } from "./config.mjs";
@@ -26,13 +26,6 @@ const handler = paymentHandler(server, (request) => {
       extra: { name: required("EVM_TOKEN_NAME"), version: required("EVM_TOKEN_VERSION") },
     }],
   };
-}, () => new Response("Payment received.\n"));
+}, (request) => new URL(request.url).pathname === "/paid" ? new Response("Payment received.\n") : new Response("Not found.\n", { status: 404 }));
 
-createServer((request, response) => {
-  void Promise.resolve().then(() => handler(nodeRequest(request, origin)))
-    .then((result) => writeNodeResponse(result, response))
-    .catch(() => {
-      if (!response.headersSent) response.writeHead(500);
-      response.end();
-    });
-}).listen(3000, "127.0.0.1", () => console.log(`Listening at ${origin}`));
+createServer(nodeRoute(handler, origin)).listen(3000, "127.0.0.1", () => console.log(`Listening at ${origin}`));

@@ -158,3 +158,168 @@ test("XRPL file claims are atomic and old releases cannot remove a new claim", a
     assert.ok(await a.claim("channel", 12, 20));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+const uptoTerms = { scheme: "upto", network, asset: "XRP", payTo: recipient.classicAddress, amount: "1000000",
+  maxTimeoutSeconds: 60, extra: { areFeesSponsored: false } };
+function uptoSetup() {
+  const s = setup();
+  s.client.register(xrplMechanism({ network, scheme: "upto", transport: s.transport, signer: xrplWalletSigner(payer),
+    claimSigner: xrplWalletClaimSigner(channelKey) }));
+  const facilitator = new PaymentFacilitator().register(xrplMechanism({ network, scheme: "upto", transport: s.transport, store: s.store }), [network]);
+  const resource = xrplMechanism({ network, scheme: "upto", transport: s.transport, settlementSigner: xrplWalletSigner(recipient) });
+  return { ...s, facilitator, resource, server: new XrplUptoResourceServer(facilitator).register(resource) };
+}
+
+test("XRPL exact accepts a SourceTag and still refuses fields that change the payment", async () => {
+  const { transport, store, client } = setup();
+  const tagged = (extra) => ({ address: payer.classicAddress, sign: (tx) => payer.sign({ ...tx, ...extra }).tx_blob });
+  client.register(xrplMechanism({ network, transport, signer: xrplWalletSigner(payer) }));
+  const facilitator = new PaymentFacilitator().register(xrplMechanism({ network, transport, store }), [network]);
+  const payment = await client.create(challenge(base));
+  const { SigningPubKey: _key, TxnSignature: _signature, ...unsigned } = decode(payment.payload.signedTxBlob);
+  const send = (extra) => facilitator.verify({ ...payment, payload: { signedTxBlob: tagged(extra).sign(unsigned) } }, base);
+  assert.equal((await send({ SourceTag: 804681468 })).isValid, true);
+  for (const extra of [{ Memos: [{ Memo: { MemoData: "AB" } }] }, { DeliverMin: "1", Flags: 0x20000 }, { SendMax: "1000000" }, { Flags: 0x20000 }]) {
+    assert.equal((await send(extra)).isValid, false, JSON.stringify(extra));
+  }
+});
+
+test("XRPL client does not create a ticket over a pending sequence payment", async () => {
+  const { transport, client, sent } = setup();
+  client.register(xrplMechanism({ network, transport, signer: xrplWalletSigner(payer) }));
+  await client.create(challenge(base));
+  const ticketed = { ...base, extra: { ...base.extra, assetTransferMethod: "ticketSequence" } };
+  await assert.rejects(client.create(challenge(ticketed)));
+  assert.equal(sent.length, 0);
+});
+
+test("XRPL reports the validated failure code and separates node faults from payload faults", async () => {
+  const { transport, store, client } = setup();
+  client.register(xrplMechanism({ network, transport, signer: xrplWalletSigner(payer) }));
+  const facilitator = new PaymentFacilitator().register(xrplMechanism({ network, transport, store }), [network]);
+  const payment = await client.create(challenge(base));
+  transport.submit = async (blob) => ({ state: "failed", hash: hashes.hashSignedTx(blob), metadata: { TransactionResult: "tecPATH_DRY" } });
+  assert.equal((await facilitator.settle(payment, base)).errorReason, "transaction_failed: tecPATH_DRY");
+  const u = uptoSetup(), metered = await u.client.create(challenge(uptoTerms));
+  u.transport.channel = async () => { throw new Error("socket closed"); };
+  assert.equal((await u.facilitator.verify(metered, uptoTerms)).invalidReason, "invalid_upto_xrpl_facilitator_error");
+});
+
+test("XRPL upto uses the specified settlement binding codes", async () => {
+  const { client, facilitator, resource, accounts, transport } = uptoSetup();
+  const payment = await client.create(challenge(uptoTerms));
+  const context = { requirements: uptoTerms, method: "default", flow: "authorization", payment, phase: "charge", amount: "5000" };
+  const good = await resource.prepareSettlement(context), charge = { ...uptoTerms, amount: "5000" };
+  const { SigningPubKey: _key, TxnSignature: _signature, ...unsigned } = decode(good.payload.settlementTransaction);
+  const send = (extra, wallet = recipient) => {
+    const { tx_blob } = wallet.sign({ ...unsigned, ...extra });
+    return facilitator.settle({ ...good, payload: { ...good.payload, settlementTransaction: tx_blob } }, charge);
+  };
+  for (const extra of [{ Balance: "5001" }, { Flags: 0 }, { LastLedgerSequence: 5000 }, { Channel: "AB".repeat(32) }, { NetworkID: 2000 }]) {
+    assert.equal((await send(extra)).errorReason, "invalid_upto_xrpl_settlement_transaction_mismatch", JSON.stringify(extra));
+  }
+  assert.equal((await send({}, new Wallet(issuer.publicKey, issuer.privateKey, { masterAddress: recipient.classicAddress }))).errorReason, "invalid_upto_xrpl_settlement_signer_not_authorized");
+  accounts.get(recipient.classicAddress).flags = 0x00100000;
+  assert.equal((await send({})).errorReason, "invalid_upto_xrpl_settlement_signer_not_authorized");
+  accounts.get(recipient.classicAddress).flags = 0;
+  assert.equal((await send({ Sequence: 9 })).success, false);
+  transport.simulate = async () => "unavailable";
+  assert.equal((await send({ Sequence: 11 })).success, false);
+  transport.simulate = async () => "success";
+  assert.equal((await send({ Sequence: 11 })).success, true);
+});
+
+test("XRPL upto accepts a settlement sequenced by a destination ticket", async () => {
+  const { client, facilitator, resource, tickets } = uptoSetup();
+  const payment = await client.create(challenge(uptoTerms));
+  const good = await resource.prepareSettlement({ requirements: uptoTerms, method: "default", flow: "authorization", payment, phase: "charge", amount: "5000" });
+  const { SigningPubKey: _key, TxnSignature: _signature, ...unsigned } = decode(good.payload.settlementTransaction);
+  const { tx_blob } = recipient.sign({ ...unsigned, Sequence: 0, TicketSequence: 77 });
+  const ticketed = { ...good, payload: { ...good.payload, settlementTransaction: tx_blob } }, charge = { ...uptoTerms, amount: "5000" };
+  assert.equal((await facilitator.settle(ticketed, charge)).success, false);
+  tickets.set(recipient.classicAddress, new Set([77]));
+  assert.equal((await facilitator.settle(ticketed, charge)).success, true);
+});
+
+test("XRPL upto reports a charge equal to the network fee as delivered", async () => {
+  const { client, server, transport } = uptoSetup();
+  const payment = await client.create(challenge(uptoTerms)), submit = transport.submit;
+  transport.submit = async (blob) => {
+    const result = await submit(blob);
+    result.metadata.AffectedNodes = [{ ModifiedNode: { LedgerEntryType: "AccountRoot",
+      FinalFields: { Account: recipient.classicAddress, Balance: "1000000000", Sequence: 11 }, PreviousFields: { Sequence: 10 } } }];
+    return result;
+  };
+  const result = await server.execute(challenge(uptoTerms), payment, () => "done", { amount: () => "12" });
+  assert.equal(result.status, "ok", JSON.stringify(result));
+});
+
+test("XRPL upto settles concurrent charges of one destination account", async () => {
+  const { client, server, transport, accounts, sent } = uptoSetup();
+  const payments = [await client.create(challenge(uptoTerms)), await client.create(challenge(uptoTerms))], submit = transport.submit;
+  transport.submit = async (blob) => {
+    const tx = decode(blob), hash = hashes.hashSignedTx(blob);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return tx.Sequence === accounts.get(tx.Account).sequence ? submit(blob) : { state: "pending", hash };
+  };
+  const results = await Promise.all(payments.map((payment) =>
+    server.execute(challenge(uptoTerms), payment, () => "done", { amount: () => "5000" })));
+  assert.deepEqual(results.map((result) => result.status), ["ok", "ok"], JSON.stringify(results));
+  assert.deepEqual(sent.filter((tx) => tx.TransactionType === "PaymentChannelClaim").map((tx) => tx.Sequence), [10, 11]);
+});
+
+test("XRPL looks up an unresolved payment when it is sent again", async () => {
+  const { transport, store, client, sent } = setup(), { submit } = transport;
+  client.register(xrplMechanism({ network, transport, signer: xrplWalletSigner(payer) }));
+  const facilitator = new PaymentFacilitator().register(xrplMechanism({ network, transport, store }), [network]);
+  const payment = await client.create(challenge(base));
+  let landed;
+  transport.submit = async (...args) => { landed ??= await submit(...args); throw new Error("connection lost"); };
+  const first = await facilitator.settle(payment, base);
+  assert.equal(first.errorReason, "settlement_pending");
+  assert.equal((await facilitator.verify(payment, base)).isValid, true);
+  transport.submit = async () => landed;
+  const other = { ...payment, payload: { ...payment.payload, note: "changed" } };
+  assert.equal((await facilitator.settle(other, base)).success, false);
+  const results = await Promise.all([1, 2].map(() => facilitator.settle(payment, base)));
+  assert.deepEqual(results.map((r) => r.success).sort(), [false, true]);
+  assert.equal(results.find((r) => r.success).transaction, first.transaction);
+  assert.equal((await facilitator.settle(payment, base)).success, false);
+  assert.equal(sent.length, 1);
+});
+
+test("XRPL upto completes a purchase whose claim landed after the first answer", async () => {
+  const { transport, store, client, channels, sent } = setup(), { submit } = transport;
+  const terms = { ...base, scheme: "upto", extra: { areFeesSponsored: false, minSettleDelay: 90 } };
+  client.register(xrplMechanism({ network, scheme: "upto", transport, signer: xrplWalletSigner(payer), claimSigner: xrplWalletClaimSigner(channelKey) }));
+  const facilitator = new PaymentFacilitator().register(xrplMechanism({ network, scheme: "upto", transport, store }), [network]);
+  const server = new ResourceServer(facilitator).register(xrplMechanism({ network, scheme: "upto", transport, settlementSigner: xrplWalletSigner(recipient) }));
+  const payment = await client.create(challenge(terms)), amounts = ["247000", "250000"]; let landed;
+  const buy = () => server.execute(challenge(terms), payment, () => "done", { amount: () => amounts.shift() ?? "1" });
+  transport.submit = async (...args) => { landed ??= await submit(...args); return { state: "pending", hash: landed.hash }; };
+  const first = await buy();
+  assert.equal(first.settlement.errorReason, "settlement_pending");
+  assert.equal(channels.size, 0, "the claim closed the channel");
+  transport.submit = async () => landed;
+  const second = await buy();
+  assert.equal(second.status, "ok", JSON.stringify(second));
+  assert.deepEqual([second.settlement.transaction, second.settlement.amount], [first.settlement.transaction, "247000"]);
+  assert.equal((await buy()).status, "required", "the purchase completes once");
+  assert.equal(sent.filter((tx) => tx.TransactionType === "PaymentChannelClaim").length, 1);
+});
+
+test("XRPL does not run an operation again for a payment that can no longer land", async () => {
+  const { transport, store, client, accounts } = setup(), { ledger } = transport;
+  client.register(xrplMechanism({ network, transport, signer: xrplWalletSigner(payer) }));
+  const mechanism = xrplMechanism({ network, transport, store }), server = new ResourceServer(new PaymentFacilitator().register(mechanism, [network])).register(mechanism);
+  const payment = await client.create(challenge(base)); let runs = 0, state = "pending";
+  transport.submit = async (blob) => ({ state, hash: hashes.hashSignedTx(blob) });
+  const buy = () => server.execute(challenge(base), payment, () => { runs++; return "done"; });
+  assert.equal((await buy()).settlement.errorReason, "settlement_pending");
+  accounts.get(payer.classicAddress).sequence++;
+  transport.ledger = async () => ({ ...await ledger(), index: 5000 });
+  assert.equal((await buy()).required.error, "settlement_pending");
+  state = "failed";
+  assert.equal((await buy()).required.error, "invalid_xrpl_last_ledger");
+  assert.equal(runs, 1);
+});

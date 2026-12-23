@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { KeyPair } from "@near-js/crypto";
 import { actionCreators, DelegateAction, encodeDelegateAction, encodeSignedDelegate, Signature, SignedDelegate,
-  decodeSignedTransaction } from "@near-js/transactions";
+  decodeSignedTransaction, encodeTransaction } from "@near-js/transactions";
 import { baseEncode } from "@near-js/utils";
 import { createHash } from "node:crypto";
 import { PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
@@ -18,13 +18,13 @@ const relayKey = KeyPair.fromRandom("ed25519");
 function setup(curve = "ed25519") {
   const key = KeyPair.fromRandom(curve);
   const state = { height: 1000n, nonce: 10n, full: true, code: true, balance: "999", storage: { total: "1", available: "0" },
-    status: "success", broadcasts: 0, signed: [], snapshots: [], missingStorage: false };
+    status: "success", relayNonce: 42n, lost: false, landed: new Set(), broadcasts: 0, signed: [], snapshots: [], missingStorage: false };
   const transport = {
     async snapshot() { const block = { height: state.height, hash: baseEncode(new Uint8Array(32).fill(7)) };
       state.snapshots.push(block); return block; },
     async accessKey(account, publicKey, block) {
       assert.ok(state.snapshots.includes(block));
-      return { nonce: account === "relay.testnet" ? 42n : state.nonce, fullAccess: account === "relay.testnet" || state.full };
+      return { nonce: account === "relay.testnet" ? state.relayNonce : state.nonce, fullAccess: account === "relay.testnet" || state.full };
     },
     async hasCode(account, block) { assert.equal(account, terms.asset); assert.ok(state.snapshots.includes(block)); return state.code; },
     async view(contract, method, args, block) {
@@ -38,11 +38,13 @@ function setup(curve = "ed25519") {
       const tx = decodeSignedTransaction(bytes);
       assert.equal(tx.transaction.signerId, "relay.testnet");
       assert.equal(tx.transaction.receiverId, "alice.testnet");
-      assert.equal(tx.transaction.actions[0].enum, "signedDelegate");
+      assert.deepEqual(Object.keys(tx.transaction.actions[0]), ["signedDelegate"]);
       state.signed.push(tx);
-      return baseEncode(hash(tx.transaction.encode()));
+      const id = baseEncode(hash(encodeTransaction(tx.transaction)));
+      if (!state.lost) state.landed.add(id);
+      return id;
     },
-    async outcome() { return state.status; },
+    async outcome(id) { return state.landed.has(id) ? state.status : "pending"; },
   };
   const client = new PaymentClient({ policy: () => true }).register(nearExact({
     network, transport, signer: nearKeyPairSigner("alice.testnet", key),
@@ -144,4 +146,55 @@ test("NEAR RPC checks final block pinning and inspects the delegated receipt", a
   assert.equal(await rpc.outcome("hash", "relay.testnet", "alice.testnet", terms.asset), "success");
   inner = { Failure: { ActionError: {} } };
   assert.equal(await rpc.outcome("hash", "relay.testnet", "alice.testnet", terms.asset), "failed");
+});
+
+test("NEAR frees the relayer after a lost broadcast without paying twice", async () => {
+  const { key, facilitator, state } = setup();
+  const first = payment(key), second = payment(key, { nonce: 12n });
+  state.lost = true;
+  const lost = await facilitator.settle(first, terms);
+  assert.equal(lost.errorReason, "settlement_pending");
+  assert.equal((await facilitator.settle(second, terms)).errorReason, "near_relayer_busy");
+  state.lost = false;
+  const settled = await facilitator.settle(second, terms);
+  assert.equal(settled.success, true, JSON.stringify(settled));
+  const recovered = await facilitator.settle(first, terms);
+  assert.deepEqual([recovered.success, recovered.transaction], [true, lost.transaction]);
+  assert.equal(new Set(state.signed.map((tx) => baseEncode(hash(encodeTransaction(tx.transaction))))).size, 2);
+  assert.equal(state.signed[0].transaction.nonce, 43n);
+});
+
+test("NEAR rebroadcasts a lost payment when it is retried", async () => {
+  const { key, facilitator, state } = setup();
+  const signed = payment(key);
+  state.lost = true;
+  const lost = await facilitator.settle(signed, terms);
+  state.lost = false;
+  const settled = await facilitator.settle(signed, terms);
+  assert.deepEqual([settled.success, settled.transaction], [true, lost.transaction]);
+});
+
+test("NEAR frees the relayer once its nonce is used", async () => {
+  const { key, facilitator, state } = setup();
+  state.status = "pending";
+  assert.equal((await facilitator.settle(payment(key), terms)).errorReason, "settlement_pending");
+  state.relayNonce = 43n;
+  await facilitator.settle(payment(key, { nonce: 12n }), terms);
+  assert.deepEqual(state.signed.map((tx) => tx.transaction.nonce), [43n, 44n]);
+});
+
+test("NEAR advertises its relayer and reports standard payment errors", async () => {
+  const { key, client, facilitator, state } = setup();
+  assert.deepEqual((await facilitator.supported()).signers, { "near:*": ["relay.testnet"] });
+  const args = (text) => ({ actions: [actionCreators.functionCall("ft_transfer", new TextEncoder().encode(text), 100n, 1n)] });
+  const fields = '"receiver_id":"merchant.testnet","amount":"123"';
+  assert.equal((await facilitator.verify(payment(key, args(`{${fields},"memo":null}`)), terms)).invalidReason, undefined);
+  for (const text of [`{${fields},"memo":null,"memo":"x"}`, `{${fields},"amount":null}`, '{"receiver_id":null,"amount":"123"}']) {
+    assert.equal((await facilitator.verify(payment(key, args(text)), terms)).invalidReason, "invalid_exact_near_arguments");
+  }
+  const split = { ...terms, extra: { splits: [{ payTo: terms.payTo, amount: "1" }] } };
+  assert.equal((await facilitator.verify({ ...payment(key), accepted: split }, split)).invalidReason, "unsupported_payment_splits");
+  await assert.rejects(client.create({ ...challenge, accepts: [split] }), { code: "unsupported_payment_splits" });
+  state.balance = "122";
+  assert.equal((await facilitator.verify(payment(key), terms)).invalidReason, "insufficient_funds");
 });

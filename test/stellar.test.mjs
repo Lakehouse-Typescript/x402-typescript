@@ -26,12 +26,13 @@ function event(from, to, amount, contract = asset) {
   }) });
 }
 
-function setup({ v2 = false, extraEvent = false, fee = "230", networkPassphrase = Networks.TESTNET, pending = false } = {}) {
+function setup({ v2 = false, extraEvent = false, fee = "230", networkPassphrase = Networks.TESTNET, pending = false, sendStatus = "PENDING",
+  attempts = 1 } = {}) {
   let used = false;
-  const sent = [];
+  const sent = [], state = { pending, sequence: 1000, lookupErrors: 0 };
   const transport = {
     async getNetwork() { return { passphrase: networkPassphrase }; },
-    async getLatestLedger() { return { sequence: 1000 }; },
+    async getLatestLedger() { return { sequence: state.sequence }; },
     async getAccount(address) { return new Account(address, "50"); },
     async simulateTransaction(tx, _, mode) {
       const op = tx.operations[0];
@@ -72,17 +73,20 @@ function setup({ v2 = false, extraEvent = false, fee = "230", networkPassphrase 
       assert.equal(sponsor.verify(tx.hash(), tx.signatures[0].signature), true);
       const hash = Buffer.from(tx.hash()).toString("hex");
       sent.push(tx);
-      used = true;
-      return { status: "PENDING", hash };
+      used = sendStatus !== "TRY_AGAIN_LATER";
+      return { status: sendStatus, hash };
     },
-    async getTransaction() { return { status: pending ? "NOT_FOUND" : "SUCCESS" }; },
+    async getTransaction() {
+      if (state.lookupErrors-- > 0) throw new Error("rpc unavailable");
+      return { status: state.failed ? "FAILED" : state.pending ? "NOT_FOUND" : "SUCCESS" };
+    },
   };
   const client = new PaymentClient({ policy: () => true })
     .register(stellarExact({ network, rpc: transport, signer: stellarKeypairSigner(payer) }));
   const mechanism = stellarExact({ network, rpc: transport, feePayer: stellarKeypairFeePayer(sponsor),
-    confirmationAttempts: 1, confirmationIntervalMs: 0 });
+    confirmationAttempts: attempts, confirmationIntervalMs: 0 });
   const facilitator = new PaymentFacilitator().register(mechanism, [network]);
-  return { client, facilitator, sent, mechanism, server: new ResourceServer(facilitator).register(mechanism) };
+  return { client, facilitator, sent, state, mechanism, server: new ResourceServer(facilitator).register(mechanism) };
 }
 
 test("Stellar signs and settles both address credential versions", async () => {
@@ -123,4 +127,69 @@ test("Stellar reports a pending hash when confirmation is delayed", async () => 
   assert.equal(result.success, false);
   assert.equal(result.errorReason, "settlement_pending");
   assert.equal(result.transaction, Buffer.from(sent[0].hash()).toString("hex"));
+});
+
+test("Stellar completes a delayed payment on retry and settles it once", async () => {
+  const { client, facilitator, server, sent, state } = setup({ pending: true });
+  const payment = await client.create(required);
+  const first = await server.execute(required, payment, () => "paid");
+  assert.equal(first.settlement.errorReason, "settlement_pending");
+  assert.equal((await facilitator.settle(payment, terms)).errorReason, "settlement_pending");
+  state.pending = false;
+  state.sequence = 1013;
+  const second = await server.execute(required, payment, () => "paid");
+  assert.equal(second.status, "ok", JSON.stringify(second));
+  assert.equal(second.settlement.transaction, first.settlement.transaction);
+  assert.equal(sent.length, 1);
+  state.sequence = 1000;
+  assert.equal((await facilitator.settle(payment, terms)).errorReason, "duplicate_settlement");
+});
+
+test("Stellar rejects a delayed payment that failed and altered copies of it", async () => {
+  const { client, facilitator, state } = setup({ pending: true });
+  const payment = await client.create(required);
+  await facilitator.settle(payment, terms);
+  const tx = new Transaction(payment.payload.transaction, Networks.TESTNET), op = tx.operations[0];
+  const entry = op.auth[0], credentials = entry.credentials.address;
+  const forged = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddress(new xdr.SorobanAddressCredentials({
+      address: credentials.address, nonce: credentials.nonce, signatureExpirationLedger: credentials.signatureExpirationLedger,
+      signature: nativeToScVal([{ public_key: payer.rawPublicKey(), signature: Buffer.alloc(64, 1) }],
+        { type: { public_key: ["symbol"], signature: ["symbol"] } }),
+    })),
+    rootInvocation: entry.rootInvocation,
+  });
+  const copy = new TransactionBuilder(new Account(tx.source, "0"), { fee: "100", networkPassphrase: Networks.TESTNET })
+    .addOperation(Operation.invokeHostFunction({ func: op.func, auth: [forged] })).setTimeout(60).build();
+  state.pending = false;
+  assert.equal((await facilitator.settle({ ...payment, payload: { transaction: copy.toXDR() } }, terms)).success, false);
+  state.failed = true;
+  assert.equal((await facilitator.verify(payment, terms)).isValid, false);
+  assert.equal((await facilitator.settle(payment, terms)).errorReason, "invalid_transaction_state");
+});
+
+test("Stellar keeps polling through a failed lookup", async () => {
+  const { client, facilitator, state } = setup({ attempts: 2 });
+  state.lookupErrors = 1;
+  const result = await facilitator.settle(await client.create(required), terms);
+  assert.equal(result.success, true, JSON.stringify(result));
+});
+
+test("Stellar only counts its own accepted submission", async () => {
+  const duplicate = setup({ sendStatus: "DUPLICATE" });
+  const result = await duplicate.facilitator.settle(await duplicate.client.create(required), terms);
+  assert.deepEqual([result.success, result.errorReason], [false, "duplicate_settlement"]);
+  const busy = setup({ sendStatus: "TRY_AGAIN_LATER" });
+  const payment = await busy.client.create(required);
+  for (let i = 0; i < 2; i++) assert.equal((await busy.facilitator.settle(payment, terms)).errorReason, "settlement_submission_failed");
+  assert.equal(busy.sent.length, 2);
+});
+
+test("Stellar advertises fee sponsorship and rejects payment splits", async () => {
+  const { client, facilitator } = setup();
+  assert.deepEqual((await facilitator.supported()).kinds[0].extra, { areFeesSponsored: true });
+  const payment = await client.create(required);
+  const split = { ...terms, extra: { ...terms.extra, splits: [{ payTo: recipient, amount: "1" }] } };
+  assert.equal((await facilitator.verify({ ...payment, accepted: split }, split)).invalidReason, "unsupported_payment_splits");
+  await assert.rejects(client.create({ ...required, accepts: [split] }), { code: "unsupported_payment_splits" });
 });

@@ -1,6 +1,6 @@
-import { LegacyNetworks, PaymentClient, PaymentError, isNearIntents, isObject, matchesNearIntents, parseRequired, parseSettlement } from "@x402-typescript/core";
-import type { RequiredMessage, Settlement } from "@x402-typescript/core";
-import { decodeHeader, encodeHeader } from "./wire.js";
+import { PaymentClient, PaymentError, isNearIntents, isObject, matchesNearIntents, parseLegacySettlement, parseRequired, parseSettlement } from "@x402-typescript/core";
+import type { PaymentMessage, RequiredMessage, Settlement } from "@x402-typescript/core";
+import { decodeHeader, encodeHeader, readJson } from "./wire.js";
 import { verifyHttpChallenge } from "./binding.js";
 
 export const headers = {
@@ -11,66 +11,109 @@ export const headers = {
   legacyResponse: "x-payment-response",
 } as const;
 
-export function readRequired(response: Response): Promise<RequiredMessage> {
-  if (response.status !== 402) throw new PaymentError("payment_required_expected");
+/** Reads an x402 challenge, or nothing when the 402 response belongs to another payment system. */
+async function findRequired(response: Response): Promise<RequiredMessage | undefined> {
   const header = response.headers.get(headers.required);
   if (header !== null) {
-    const parsed = parseRequired(decodeHeader(header));
+    const parsed = parseRequired(decodeHeader(header), { skipUnreadable: true });
     if (parsed.x402Version !== 2) throw new PaymentError("invalid_x402_version");
-    return Promise.resolve(parsed);
-  }
-  return response.clone().json().then((value: unknown) => {
-    const parsed = parseRequired(value);
-    if (parsed.x402Version !== 1) throw new PaymentError("missing_payment_required_header");
     return parsed;
-  });
+  }
+  let value: unknown;
+  try { value = await readJson(response.clone(), 1_048_576); }
+  catch (error) {
+    if (error instanceof PaymentError) return undefined;
+    throw error;
+  }
+  if (!isObject(value) || value.x402Version === undefined) return undefined;
+  if (value.x402Version !== 1) throw new PaymentError("missing_payment_required_header");
+  return parseRequired(value, { skipUnreadable: true });
+}
+
+export async function readRequired(response: Response): Promise<RequiredMessage> {
+  if (response.status !== 402) throw new PaymentError("payment_required_expected");
+  const required = await findRequired(response);
+  if (!required) throw new PaymentError("missing_payment_required_header");
+  return required;
 }
 
 export function readSettlement(response: Response): Settlement | undefined {
   const value = response.headers.get(headers.response) ?? response.headers.get(headers.legacyResponse);
   if (value === null) return undefined;
   const decoded = decodeHeader(value);
-  if (response.headers.has(headers.legacyResponse) && isObject(decoded) && typeof decoded.network === "string") {
-    return parseSettlement({ ...decoded, network: new LegacyNetworks().normalize(decoded.network) });
+  return response.headers.has(headers.response) ? parseSettlement(decoded) : parseLegacySettlement(decoded);
+}
+
+function withoutFragment(url: string): string {
+  const result = new URL(url);
+  result.hash = "";
+  return result.href;
+}
+
+/** The request to pay for: the original one, or its target when a safe request was redirected within its origin. */
+function payableRequest(request: Request, response: Response): Request {
+  if (!response.url || withoutFragment(response.url) === withoutFragment(request.url)) return request;
+  if (!["GET", "HEAD"].includes(request.method) || new URL(response.url).origin !== new URL(request.url).origin) {
+    throw new PaymentError("redirected_payment_request");
   }
-  return parseSettlement(decoded);
+  return new Request(response.url, request);
 }
 
 export interface FetchOptions {
   fetch?: typeof globalThis.fetch;
+  signRequest?: (request: Request, payment: PaymentMessage) => Request | Promise<Request>;
   onSettlement?: (settlement: Settlement) => void | Promise<void>;
+  /** Called when a paid response carries a receipt that cannot be read. The response is still returned. */
+  onReceiptError?: (error: unknown, response: Response) => void | Promise<void>;
 }
 
 export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): typeof globalThis.fetch {
   const fetcher = options.fetch ?? globalThis.fetch;
   return async (input, init) => {
     const request = new Request(input, init);
-    const retry = request.clone();
+    const original = request.clone();
     const response = await fetcher(request);
     if (response.status !== 402) return response;
-    if (response.url && response.url !== retry.url) throw new PaymentError("redirected_payment_request");
-    const required = await readRequired(response);
+    const required = await findRequired(response);
+    if (!required) return response;
+    const retry = payableRequest(original, response);
     if (required.x402Version === 2) await verifyHttpChallenge(retry, required);
-    let payment = await client.create(required);
+    const bindings = required.x402Version === 2 ? required.accepts.flatMap((item) =>
+      item.extra?.requestBindingProfile === "http:1" && typeof item.extra.requestHash === "string"
+        ? [{ profile: "http:1", hash: item.extra.requestHash }] : []) : [];
+    let payment = await client.create(required, bindings);
     for (let step = 0; ; step++) {
       const outgoing = new Headers(retry.headers);
       outgoing.delete(headers.signature);
       outgoing.delete(headers.legacySignature);
       outgoing.set(payment.x402Version === 1 ? headers.legacySignature : headers.signature, encodeHeader(payment));
-      const paid = await fetcher(new Request(retry.clone(), { headers: outgoing, redirect: "error" }));
+      // A redirect is returned to the caller. Following it would send the payment elsewhere, and failing would lose the receipt.
+      let outgoingRequest = new Request(retry.clone(), { headers: outgoing, redirect: "manual" });
+      if (options.signRequest) outgoingRequest = await options.signRequest(outgoingRequest, payment);
+      const paid = await fetcher(outgoingRequest);
       if (step === 0 && paid.status === 402 && payment.x402Version === 2 &&
           payment.payload.type === "quote" && isNearIntents(payment.accepted)) {
         const quotePayment = payment;
         const resolved = await readRequired(paid);
-        if (resolved.x402Version !== 2 || resolved.resource.url !== retry.url) throw new PaymentError("invalid_resource");
+        if (resolved.x402Version !== 2 || resolved.resource.url !== withoutFragment(retry.url)) throw new PaymentError("invalid_resource");
         await verifyHttpChallenge(retry, resolved);
         const quote = resolved.accepts.find((accepted) => accepted.extra?.operationToken &&
           matchesNearIntents({ ...quotePayment, accepted, payload: { transactionId: "unsubmitted" } }, quotePayment.accepted));
         if (!quote) throw new PaymentError("invalid_exact_near_intents_quote_unavailable");
-        payment = await client.create({ ...resolved, accepts: [quote] });
+        payment = await client.create({ ...resolved, accepts: [quote] }, bindings);
         continue;
       }
-      const settlement = readSettlement(paid);
+      if (step === 0 && paid.status === 402 && payment.x402Version === 2) {
+        const refusal = await findRequired(paid).catch(() => undefined);
+        const corrected = refusal && await client.correct(payment, refusal, bindings);
+        if (corrected) {
+          payment = corrected;
+          continue;
+        }
+      }
+      let settlement: Settlement | undefined;
+      try { settlement = readSettlement(paid); }
+      catch (error) { await options.onReceiptError?.(error, paid); }
       if (settlement) {
         await client.acceptSettlement(payment, settlement);
         await options.onSettlement?.(settlement);

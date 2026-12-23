@@ -25,6 +25,13 @@ function setup(serverMode = false) {
     data.writeBigUInt64LE(1_000_000n, 64);
     atas.set(associatedTokenAddress(mint, owner, TOKEN_PROGRAM_ID).toBase58(), { owner: TOKEN_PROGRAM_ID, data });
   }
+  const credit = (account, amount) => {
+    const { data } = atas.get(account.toBase58()); data.writeBigUInt64LE(data.readBigUInt64LE(64) + amount, 64);
+  };
+  const tokenBalances = (keys) => keys.flatMap((item, accountIndex) => {
+    const account = atas.get(item.toBase58());
+    return account ? [{ accountIndex, mint: mint.toBase58(), uiTokenAmount: { amount: account.data.readBigUInt64LE(64).toString() } }] : [];
+  });
   const connection = {
     async getGenesisHash() { return genesis; }, async getSlot() { return 1000; },
     async getAccountInfo(address) {
@@ -42,6 +49,7 @@ function setup(serverMode = false) {
       for (let i = 0; i < tx.signatures.length; i++) {
         assert.ok(nacl.sign.detached.verify(msg.serialize(), tx.signatures[i], keys[i].toBytes()));
       }
+      const preTokenBalances = tokenBalances(keys);
       let voucher;
       for (const ix of msg.compiledInstructions) {
         const program = keys[ix.programIdIndex], data = Buffer.from(ix.data), accts = ix.accountKeyIndexes.map((i) => keys[i]);
@@ -72,15 +80,18 @@ function setup(serverMode = false) {
         } else if (data[0] === 7) {
           const state = channels.get(accts[0].toBase58()).data;
           const before = decodeChannel(state);
-          payouts.push(before.settled - before.payout);
+          payouts.push(before.settled - before.payout); credit(accts[11], before.settled - before.payout);
+          if (before.status === 1) credit(accts[4], before.deposit - before.settled);
           state.writeBigUInt64LE(before.settled, 28);
           if (before.status === 1) state[3] = 3;
         }
       }
-      const signature = bs58.encode(tx.signatures[0]); transactions.set(signature, tx); return signature;
+      const signature = bs58.encode(tx.signatures[0]);
+      transactions.set(signature, { transaction: tx, meta: { err: null, preTokenBalances, postTokenBalances: tokenBalances(keys) } });
+      return signature;
     },
     async confirmTransaction() { return { value: { err: null } }; },
-    async getTransaction(signature) { return { transaction: transactions.get(signature), meta: { err: null } }; },
+    async getTransaction(signature) { return transactions.get(signature) ?? null; },
   };
   const store = { async claim(k) { if (claims.has(k)) return false; claims.add(k); return true; } };
   const identities = new MemoryIdentityStore(), channelStore = new MemoryBatchChannelStore();

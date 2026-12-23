@@ -42,6 +42,7 @@ export function encode(bytes: Uint8Array): string {
 
 export function terms(req: PaymentRequirements, network: string) {
   if (req.scheme !== "exact" || req.network !== network) return fail("requirements");
+  if (Array.isArray(req.extra?.splits) && req.extra.splits.length) throw new PaymentError("unsupported_payment_splits");
   const asset = coinType(req.asset), recipient = address(req.payTo), value = amount(req.amount);
   const nonce = req.extra?.nonce === undefined ? undefined : decode(req.extra.nonce, 1024);
   const feePayer = req.extra?.feePayer === undefined ? undefined : address(req.extra.feePayer);
@@ -55,6 +56,11 @@ export type SuiTransactionData = ReturnType<Transaction["getData"]>;
 
 export function expiration(data: SuiTransactionData, chain: string, epoch: number): number {
   const exp = data.expiration;
+  if (exp?.$kind === "None" || exp?.$kind === "Epoch") {
+    const last = exp.$kind === "None" ? epoch + 1 : Math.min(Number(exp.Epoch), epoch + 1);
+    if (!data.gasData.payment?.length || !Number.isSafeInteger(last) || last < epoch) return fail("invalid_expiration");
+    return last;
+  }
   if (!exp || (exp.$kind !== "ValidDuring" && exp.$kind !== "Validity")) return fail("invalid_expiration");
   const v = exp.$kind === "ValidDuring" ? exp.ValidDuring : exp.Validity;
   if (v.minEpoch === null || v.maxEpoch === null || v.minTimestamp !== null || v.maxTimestamp !== null ||

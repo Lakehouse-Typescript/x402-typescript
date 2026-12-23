@@ -37,17 +37,22 @@ export class SolanaBatchResourceServer extends ResourceServer {
     try { payment = parsePayment(input); } catch { return super.execute(required, input, run, options); }
     if (payment.x402Version !== 2) return super.execute(required, input, run, options);
     const req = payment.accepted, p = payment.payload;
-    let reservation: { key: string; id: string; config: BatchChannelConfig; channel: PublicKey } | undefined;
+    let reservation: { key: string; id: string; config: BatchChannelConfig; channel: PublicKey; snapshot: Record<string, unknown> } | undefined;
     const store = this.options.store;
+    // The charged watermark already rejects a replayed voucher, so only server-mode requests stay recorded.
+    function finish(record: BatchChannelRecord, id: string): void {
+      const pending = record.reservations[id], operation = pending?.requestId === undefined ? undefined : record.operations[pending.requestId];
+      if (operation && operation.expiresAt > 0) operation.status = "done";
+      else if (operation) delete record.operations[pending!.requestId!];
+      delete record.reservations[id];
+    }
     async function release() {
       if (!reservation) return;
       const { key, id } = reservation;
       await store.update(key, async (record) => {
         if (!record) return { result: undefined };
-        const pending = record.reservations[id];
-        if (pending?.requestId && record.operations[pending.requestId]) record.operations[pending.requestId]!.status = "done";
-        if (pending?.type === "refund") delete record.closing;
-        delete record.reservations[id];
+        if (record.reservations[id]?.type === "refund") delete record.closing;
+        finish(record, id);
         return { record, result: undefined };
       });
       reservation = undefined;
@@ -80,6 +85,12 @@ export class SolanaBatchResourceServer extends ResourceServer {
           return await store.update<VerifyResult>(key, async (stored) => {
             if (!stored && (type !== "deposit" || balance !== 0n)) return batchError("channel_state");
             const record: BatchChannelRecord = stored ?? { config, charged: "0", count: 0, reservations: {}, operations: {} };
+            // A reservation outlives its window only when the request that made it never finished.
+            for (const [id, item] of Object.entries(record.reservations)) {
+              if (item.expiresAt > this.now()) continue;
+              if (item.type === "refund") delete record.closing;
+              finish(record, id);
+            }
             if (canonical(record.config) !== canonical(config) || record.closing) return batchError("close_state");
             if (u64(record.charged) < claimed || u64(record.charged) > capacity) return batchError("channel_state");
             for (const [id, op] of Object.entries(record.operations)) {
@@ -102,7 +113,7 @@ export class SolanaBatchResourceServer extends ResourceServer {
                 extra: { channelState: { ...snapshot, chargedCumulativeAmount: record.charged },
                   ...(latest ? { voucherState: { signedMaxClaimable: latest.maxClaimableAmount, expiresAt: 0, signature: latest.signature } } : {}) } } };
             }
-            if (charged + reserved + ceiling > capacity) return batchError("deposit_insufficient");
+            if (charged + reserved + ceiling > capacity) return batchError("cumulative_exceeds_deposit");
             if (type === "refund" && pending.length) return batchError("channel_busy");
             const pendingId = randomHex(16);
             const expiresAt = authorization?.expiresAt ?? this.now() + requirements.maxTimeoutSeconds;
@@ -111,7 +122,7 @@ export class SolanaBatchResourceServer extends ResourceServer {
             if (type === "refund") record.closing = true;
             let latest: BatchVoucher | undefined = record.latest;
             if (type === "refund" && t.operator && !latest) latest = await signBatchVoucher(this.options.operatorSigner!, id, charged);
-            reservation = { key, id: pendingId, config, channel: id };
+            reservation = { key, id: pendingId, config, channel: id, snapshot };
             return { record, result: { ...result, extra: { ...snapshot, pendingId, ...(latest ? { voucher: latest } : {}) } } };
           });
         } catch (error) {
@@ -143,24 +154,25 @@ export class SolanaBatchResourceServer extends ResourceServer {
           let result: Settlement;
           if (pending.type === "deposit" || pending.type === "refund") {
             result = await this.port.settle(candidate, candidate.accepted, settlementOptions);
+            for (let i = 0; i < 2 && result.errorReason === "settlement_pending"; i++) {
+              result = await this.port.settle(candidate, candidate.accepted, settlementOptions);
+            }
             if (!result.success) {
-              if (result.errorReason === "settlement_pending") {
-                reservation = undefined;
-                return { record, result };
-              }
-              delete record.reservations[active.id];
-              if (pending.type === "refund") delete record.closing;
-              if (pending.requestId && record.operations[pending.requestId]) record.operations[pending.requestId]!.status = "done";
               reservation = undefined;
+              // A close that may still land keeps the channel shut until its transaction can no longer be accepted.
+              if (pending.type === "refund" && result.errorReason === "settlement_pending") pending.expiresAt = Math.max(pending.expiresAt, this.now() + 120);
+              else {
+                if (pending.type === "refund") delete record.closing;
+                finish(record, active.id);
+              }
               return { record, result };
             }
           } else {
             result = { success: true, transaction: "", network: req.network, payer: active.config.payer, amount: "" };
           }
           if (voucher) { record.charged = next.toString(); record.latest = voucher; record.count++; }
-          delete record.reservations[active.id];
-          if (pending.requestId && record.operations[pending.requestId]) record.operations[pending.requestId]!.status = "done";
-          const state = { channelId: active.channel.toBase58(), balance: "", totalClaimed: "", withdrawRequestedAt: 0,
+          finish(record, active.id);
+          const state = { ...active.snapshot,
             ...((isObject(result.extra?.channelState) ? result.extra.channelState : {}) as Record<string, unknown>),
             chargedCumulativeAmount: record.charged };
           reservation = undefined;

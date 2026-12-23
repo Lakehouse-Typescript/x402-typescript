@@ -24,14 +24,14 @@ async function block({ account = payer, signer = account, purpose = lib.Block.Pu
 
 function setup() {
   const records = new Map(), calls = { submits: 0, maxActive: 0, active: 0, balance: 1000n, head: null,
-    permission: false, fee: 2n, uncertain: false, published: false };
+    grants: [], fee: 2n, uncertain: false, published: false };
   const client = {
     async getHeadBlock() { return calls.head; },
     async getBalance() { return calls.balance; },
     async getVoteStaple(hash) { return records.get(hash.toString()) ?? null; },
-    async listACLsByPrincipal() {
-      return calls.permission ? [{ principalType: "ACCOUNT", principal: payer, entity: delegate, target: token,
-        permissions: new lib.Permissions(["SEND_ON_BEHALF"]) }] : [];
+    async listACLsByPrincipal(principal, entities) {
+      return calls.grants.filter((grant) => grant.principal.comparePublicKey(principal) &&
+        entities.some((entity) => grant.entity.comparePublicKey(entity)));
     },
   };
   const buyer = { network: 21378n, signer: payer, account: payer,
@@ -62,6 +62,10 @@ function setup() {
   const payerClient = new PaymentClient({ policy: () => true }).register(keetaExact(options));
   const facilitator = new PaymentFacilitator().register(keetaExact(options), [network]);
   return { records, calls, options, buyer: payerClient, facilitator };
+}
+
+function grant(principal, entity, target, permission = "SEND_ON_BEHALF") {
+  return { principalType: "ACCOUNT", principal, entity, target, permissions: new lib.Permissions([permission]) };
 }
 
 function payload(terms, signed) {
@@ -99,7 +103,7 @@ test("Keeta rejects altered signatures, wrong network, recipient, amount, expiry
   payment.payload.block = bytes.toString("base64");
   assert.equal((await facilitator.verify(payment, base)).isValid, false);
   calls.balance = 1n;
-  assert.equal((await facilitator.verify(payload(base, signed), base)).isValid, false);
+  assert.equal((await facilitator.verify(payload(base, signed), base)).invalidReason, "insufficient_funds");
 });
 
 test("Keeta checks delegated signers and limits sponsored fees", async () => {
@@ -107,7 +111,7 @@ test("Keeta checks delegated signers and limits sponsored fees", async () => {
   const signed = await block({ signer: delegate });
   const payment = payload(base, signed);
   assert.equal((await facilitator.verify(payment, base)).isValid, false);
-  calls.permission = true;
+  calls.grants = [grant(delegate, payer, token)];
   assert.equal((await facilitator.verify(payment, base)).isValid, true);
   calls.fee = 11n;
   const result = await facilitator.settle(payment, base);
@@ -125,4 +129,49 @@ test("Keeta serializes fee-payer submissions", async () => {
   const lock = new MemoryKeetaSubmissionLock();
   await assert.rejects(lock.run("a", async () => { throw new Error("failed"); }));
   assert.equal(await lock.run("a", async () => 1), 1);
+});
+
+test("Keeta requires the payer to have authorized the signer", async () => {
+  const { facilitator, calls } = setup();
+  const opening = lib.Block.getAccountOpeningHash(payer);
+  const reason = async (signed, terms = base) => (await facilitator.verify(payload(terms, signed), terms)).invalidReason;
+  const signed = await block({ signer: delegate });
+  for (const [grants, expected] of [
+    [[grant(payer, delegate, token)], "invalid_exact_keeta_payload_permission"],
+    [[grant(delegate, payer, recipient)], "invalid_exact_keeta_payload_permission"],
+    [[grant(delegate, payer, payer), grant(delegate, payer, token, "ACCESS")], "invalid_exact_keeta_payload_permission"],
+    [[grant(delegate, payer, payer)], undefined],
+    [[grant(delegate, payer, payer, "OWNER")], undefined],
+  ]) {
+    calls.grants = grants;
+    assert.equal(await reason(signed), expected);
+  }
+  const group = payer.generateIdentifier(lib.Account.AccountKeyAlgorithm.MULTISIG, opening, 0);
+  calls.grants = [grant(group, payer, token)];
+  assert.equal(await reason(await block({ signer: [group, [delegate]] })), "invalid_exact_keeta_payload_permission");
+});
+
+test("Keeta pays from and to storage accounts", async () => {
+  const { facilitator, calls } = setup();
+  const storage = (owner) => owner.generateIdentifier(lib.Account.AccountKeyAlgorithm.STORAGE, lib.Block.getAccountOpeningHash(owner), 0);
+  const from = storage(payer), to = storage(recipient);
+  const terms = { ...base, payTo: to.publicKeyString.get() };
+  const payment = payload(terms, await block({ account: from, signer: payer, to }));
+  assert.equal((await facilitator.verify(payment, terms)).invalidReason, "invalid_exact_keeta_payload_permission");
+  calls.grants = [grant(payer, from, from, "OWNER")];
+  assert.deepEqual(await facilitator.verify(payment, terms), { isValid: true, payer: from.publicKeyString.get() });
+});
+
+test("Keeta reports payments that expire while queued and rejects splits", async () => {
+  const { options, buyer, facilitator, calls } = setup();
+  const payment = await buyer.create(challenge(base)), clock = Date.now;
+  const queued = new PaymentFacilitator().register(keetaExact({ ...options, lock: { run: async (_, operation) => {
+    Date.now = () => clock() + 90_000;
+    try { return await operation(); } finally { Date.now = clock; }
+  } } }), [network]);
+  assert.equal((await queued.settle(payment, base)).errorReason, "invalid_exact_keeta_payload_expired");
+  assert.equal(calls.submits, 0);
+  const split = { ...base, extra: { splits: [{ payTo: base.payTo, amount: "1" }] } };
+  assert.equal((await facilitator.verify({ ...payment, accepted: split }, split)).invalidReason, "unsupported_payment_splits");
+  await assert.rejects(buyer.create(challenge(split)), { code: "unsupported_payment_splits" });
 });

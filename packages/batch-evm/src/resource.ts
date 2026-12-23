@@ -22,8 +22,8 @@ export class BatchResourceServer extends ResourceServer {
     const active = new Map<string, BatchRecord>();
     const local: FacilitatorPort = {
       supported: () => facilitator.supported(),
-      async verify(payment, requirements, version) {
-        const result = await facilitator.verify(payment, requirements, version);
+      async verify(payment, requirements, version, evidence) {
+        const result = await facilitator.verify(payment, requirements, version, evidence);
         if (!result.isValid || requirements.scheme !== "batch-settlement" ||
             requirements.extra?.voucherManager === "facilitator" || !isObject(payment.payload.voucher)) return result;
         const voucher = parseVoucher(payment.payload.voucher);
@@ -43,14 +43,18 @@ export class BatchResourceServer extends ResourceServer {
         return result;
       },
       async settle(payment, requirements, options) {
-        if (requirements.scheme === "batch-settlement" && requirements.extra?.voucherManager !== "facilitator" && payment.payload.type === "voucher") {
-          const voucher = parseVoucher(payment.payload.voucher);
-          const extra = verified.get(requirements.network + ":" + voucher.channelId.toLowerCase());
-          if (!extra) throw new PaymentError("batch_verification_required");
-          return { success: true, transaction: "", network: requirements.network, amount: "",
-            extra: { chargedAmount: requirements.amount, channelState: extra } };
-        }
-        return facilitator.settle(payment, requirements, options);
+        if (requirements.scheme !== "batch-settlement" || requirements.extra?.voucherManager === "facilitator" ||
+            !["deposit", "voucher"].includes(String(payment.payload.type))) return facilitator.settle(payment, requirements, options);
+        const voucher = parseVoucher(payment.payload.voucher), key = requirements.network + ":" + voucher.channelId.toLowerCase();
+        const state = verified.get(key), record = active.get(key);
+        if (!state || !record) throw new PaymentError("batch_verification_required");
+        const settlement = payment.payload.type === "deposit" ? await facilitator.settle(payment, requirements, options)
+          : { success: true, transaction: "", network: requirements.network, amount: "", payer: parseConfig(payment.payload.channelConfig).payer,
+            extra: { channelState: state } };
+        if (!settlement.success) return settlement;
+        const channelState = isObject(settlement.extra?.channelState) ? settlement.extra.channelState : { channelId: voucher.channelId };
+        return { ...settlement, extra: { ...settlement.extra, chargedAmount: requirements.amount, channelState: { ...channelState,
+          chargedCumulativeAmount: (u128(record.charged) + u128(requirements.amount)).toString() } } };
       },
     };
     super(local);
@@ -74,21 +78,24 @@ export class BatchResourceServer extends ResourceServer {
     catch { return super.execute(required, input, run, options); }
     const key = payment.accepted.network + ":" + this.contract.toLowerCase() + ":" + voucher.channelId.toLowerCase();
     const verifyKey = payment.accepted.network + ":" + voucher.channelId.toLowerCase();
+    let entered = false;
     return this.store.update(key, async (stored) => {
+      entered = true;
       const record: BatchRecord = stored ?? { charged: "0", chargeCount: 0 };
       this.active.set(verifyKey, record);
       try {
         const result = await super.execute(required, payment, run, options);
         if (result.status === "ok" && payment.payload.type !== "refund") {
-          const actual = result.settlement.extra?.chargedAmount;
-          const amount = typeof actual === "string" ? u128(actual) : u128(payment.accepted.amount);
-          record.charged = (u128(record.charged) + amount).toString();
+          record.charged = (u128(record.charged) + u128(result.settlement.extra?.chargedAmount)).toString();
           record.chargeCount++;
           record.latest = { config, voucher };
           return { record, result };
         }
         return { ...(stored ? { record: stored } : {}), result };
       } finally { this.active.delete(verifyKey); this.verified.delete(verifyKey); }
+    }).catch(async (error: unknown): Promise<ExecutionResult<T>> => {
+      if (entered || !(error instanceof PaymentError)) throw error;
+      return { status: "required", required: await this.prepareRequired(this.required(required, options.version ?? 2, error.code)) };
     });
   }
 }

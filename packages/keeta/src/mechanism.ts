@@ -74,14 +74,14 @@ export function keetaExact(options: KeetaOptions): Mechanism {
       options.client.getHeadBlock(block.account), options.client.getBalance(block.account, token as Parameters<Client["getBalance"]>[1]),
     ]);
     const previous = head ? head.hash.toString() : lib.Block.getAccountOpeningHash(block.account).toString();
-    if (block.previous.toString() !== previous || balance < value) return fail("balance_or_head");
+    if (block.previous.toString() !== previous) return fail("head");
+    if (balance < value) throw new PaymentError("insufficient_funds");
     if (!block.account.comparePublicKey(block.principal)) {
-      const grants = await options.client.listACLsByPrincipal(block.account, [block.principal]);
-      const permitted = grants.some((grant) => grant.principalType === "ACCOUNT" &&
-        grant.principal.comparePublicKey(block.account) && grant.entity.comparePublicKey(block.principal) &&
-        (grant.target.comparePublicKey(token) || grant.target.comparePublicKey(block.principal)) &&
-        grant.permissions.has(["SEND_ON_BEHALF"]));
-      if (!permitted) return fail("permission");
+      if (Array.isArray(block.signer)) return fail("permission");
+      const rows = (await options.client.listACLsByPrincipal(block.principal, [block.account])).filter((grant) =>
+        grant.principalType === "ACCOUNT" && grant.principal.comparePublicKey(block.principal) && grant.entity.comparePublicKey(block.account));
+      const grant = rows.find((row) => row.target.comparePublicKey(token)) ?? rows.find((row) => row.target.comparePublicKey(block.account));
+      if (!grant?.permissions.has(["SEND_ON_BEHALF"])) return fail("permission");
     }
   }
 
@@ -132,7 +132,8 @@ export function keetaExact(options: KeetaOptions): Mechanism {
       const sponsor = available[next++ % available.length]!;
       return lock.run(sponsor.address, async () => {
         try {
-          if (now() > checked.expires || await included(checked)) return fail("already_executed");
+          if (now() > checked.expires) return fail("expired");
+          if (await included(checked)) return fail("already_executed");
           await simulate(checked);
         } catch (error) {
           await store.release(claimKey, claim);

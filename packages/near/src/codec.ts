@@ -108,7 +108,9 @@ export function transferArgs(bytes: Uint8Array): { receiver: string; amount: big
     if (!["receiver_id", "amount", "memo"].includes(key) || Object.hasOwn(fields, key)) return fail("arguments");
     whitespace();
     if (text[index++] !== ":") return fail("arguments");
-    fields[key] = string();
+    whitespace();
+    if (key === "memo" && text.startsWith("null", index)) { index += 4; fields[key] = ""; }
+    else fields[key] = string();
     whitespace();
     if (text[index] === "}") { index++; break; }
     if (text[index++] !== ",") return fail("arguments");

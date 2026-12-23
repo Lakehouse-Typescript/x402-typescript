@@ -1,4 +1,4 @@
-import { verifyMessage } from "viem";
+import { bytesToHex, getAddress, verifyMessage } from "viem";
 import { createSiweMessage } from "viem/siwe";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
@@ -83,24 +83,26 @@ export async function signInChallenge(
 export function signInMessage(info: SignInInfo, address: string, chain: SignInChain): string {
   if (!chainValid(chain) || info.version !== "1" || !/^[a-fA-F0-9]{32}$/.test(info.nonce)) return fail();
   clean(info.domain); clean(info.uri); clean(address);
-  if (chain.type === "eip191") {
+  const evm = chain.type === "eip191";
+  if (evm) {
     try {
-      return createSiweMessage({
+      address = getAddress(address);
+      createSiweMessage({
         domain: info.domain, address: address as `0x${string}`, uri: info.uri, version: "1",
-        chainId: Number(chain.chainId.split(":")[1]), nonce: info.nonce, issuedAt: new Date(info.issuedAt),
-        ...(info.statement === undefined ? {} : { statement: clean(info.statement) }),
-        ...(info.expirationTime === undefined ? {} : { expirationTime: new Date(info.expirationTime) }),
-        ...(info.notBefore === undefined ? {} : { notBefore: new Date(info.notBefore) }),
-        ...(info.requestId === undefined ? {} : { requestId: clean(info.requestId) }),
+        chainId: Number(chain.chainId.split(":")[1]), nonce: info.nonce,
         ...(info.resources === undefined ? {} : { resources: info.resources.map((v) => origin(v).href as `${string}:${string}`) }),
       });
+      for (const time of [info.issuedAt, info.expirationTime, info.notBefore]) if (time !== undefined && Number.isNaN(Date.parse(time))) return fail();
     } catch { return fail("invalid_siwx"); }
+  } else {
+    try { if (bs58.decode(address).length !== 32) return fail("invalid_siwx_malformed_signature"); } catch { return fail("invalid_siwx_malformed_signature"); }
   }
-  try { if (bs58.decode(address).length !== 32) return fail("invalid_siwx_malformed_signature"); } catch { return fail("invalid_siwx_malformed_signature"); }
-  const lines = [`${info.domain} wants you to sign in with your Solana account:\n${address}`];
+  // Servers rebuild the message from the strings in the proof, so every value has to appear exactly as it was sent.
+  const lines = [`${info.domain} wants you to sign in with your ${evm ? "Ethereum" : "Solana"} account:\n${address}`];
   if (info.statement) lines.push(clean(info.statement));
   lines.push([
-    `URI: ${info.uri}`, "Version: 1", `Chain ID: ${chain.chainId.slice(7)}`, `Nonce: ${info.nonce}`,
+    // EIP-4361 keeps the empty line of a missing statement.
+    (evm && !info.statement ? "\n" : "") + `URI: ${info.uri}`, "Version: 1", `Chain ID: ${evm ? Number(chain.chainId.split(":")[1]) : chain.chainId.slice(7)}`, `Nonce: ${info.nonce}`,
     `Issued At: ${clean(info.issuedAt)}`,
     ...(info.expirationTime ? [`Expiration Time: ${clean(info.expirationTime)}`] : []),
     ...(info.notBefore ? [`Not Before: ${clean(info.notBefore)}`] : []),
@@ -118,8 +120,21 @@ export async function signInProof(
   if (url.origin !== declared.origin || url.href !== declared.href || challenge.info.domain !== url.host) return fail("invalid_siwx_domain_mismatch");
   const chain = challenge.supportedChains.find((item) => item.chainId === network && chainValid(item));
   if (!chain) return fail("invalid_siwx_unsupported_chain");
-  const signature = await sign(signInMessage(challenge.info, address, chain), chain);
+  const message = signInMessage(challenge.info, address, chain), signature = await sign(message, chain);
+  if (chain.type === "eip191") address = getAddress(address);
   return { ...challenge.info, address, chainId: chain.chainId, type: chain.type, ...(chain.signatureScheme ? { signatureScheme: chain.signatureScheme } : {}), signature };
+}
+
+/** Keys for which anyone can write a valid Ed25519 signature. Nobody owns them. */
+const smallOrderKeys = new Set([
+  "00".repeat(32), "01" + "00".repeat(31), "ec" + "ff".repeat(30) + "7f", "ed" + "ff".repeat(30) + "7f", "ee" + "ff".repeat(30) + "7f",
+  "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05", "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+].map((key) => "0x" + key));
+
+function smallOrder(key: Uint8Array): boolean {
+  const unsigned = key.slice();
+  unsigned[31]! &= 0x7f;
+  return smallOrderKeys.has(bytesToHex(unsigned));
 }
 
 export async function verifySignIn(
@@ -142,8 +157,16 @@ export async function verifySignIn(
   if (!Number.isFinite(issued)) return fail("invalid_siwx_issued_at");
   if (issued > now) return fail("invalid_siwx_issued_at_in_future");
   if (now - issued >= 300_000) return fail("invalid_siwx_issued_at_too_old");
-  if (challenge.info.expirationTime && (!Number.isFinite(Date.parse(challenge.info.expirationTime)) || Date.parse(challenge.info.expirationTime) <= now)) return fail("invalid_siwx_expired");
-  if (challenge.info.notBefore && (!Number.isFinite(Date.parse(challenge.info.notBefore)) || Date.parse(challenge.info.notBefore) > now)) return fail("invalid_siwx_not_yet_valid");
+  if (challenge.info.expirationTime !== undefined) {
+    const expires = Date.parse(challenge.info.expirationTime);
+    if (!Number.isFinite(expires)) return fail("invalid_siwx_expiration_time");
+    if (expires <= now) return fail("invalid_siwx_expired");
+  }
+  if (challenge.info.notBefore !== undefined) {
+    const starts = Date.parse(challenge.info.notBefore);
+    if (!Number.isFinite(starts)) return fail("invalid_siwx_not_before");
+    if (starts > now) return fail("invalid_siwx_not_yet_valid");
+  }
   const chain = challenge.supportedChains.find((item) => item.chainId === raw.chainId && item.type === raw.type &&
     (item.signatureScheme ?? undefined) === (raw.signatureScheme === "eip191" && item.signatureScheme === undefined ? undefined : raw.signatureScheme));
   if (!chain || !chainValid(chain)) return fail("invalid_siwx_unsupported_chain");
@@ -158,6 +181,7 @@ export async function verifySignIn(
     } else {
       const address = bs58.decode(raw.address), signature = bs58.decode(raw.signature);
       if (address.length !== 32 || signature.length !== 64) return fail("invalid_siwx_malformed_signature");
+      if (smallOrder(address)) return fail("invalid_siwx_signature");
       valid = nacl.sign.detached.verify(new TextEncoder().encode(message), signature, address);
     }
   } catch (error) {
@@ -169,6 +193,20 @@ export async function verifySignIn(
   return { address: raw.address, chainId: chain.chainId };
 }
 
+const proofSchema = {
+  $schema: "https://json-schema.org/draft/2020-12/schema", type: "object",
+  properties: {
+    domain: { type: "string" }, address: { type: "string" }, statement: { type: "string" },
+    uri: { type: "string", format: "uri" }, version: { type: "string" }, chainId: { type: "string" }, type: { type: "string" },
+    nonce: { type: "string" }, issuedAt: { type: "string", format: "date-time" },
+    expirationTime: { type: "string", format: "date-time" }, notBefore: { type: "string", format: "date-time" },
+    requestId: { type: "string" }, resources: { type: "array", items: { type: "string", format: "uri" } },
+    signatureScheme: { type: "string" }, signature: { type: "string" },
+  },
+  required: ["domain", "address", "uri", "version", "chainId", "type", "nonce", "issuedAt", "signature"],
+};
+
+/** The `sign-in-with-x` declaration for a payment challenge, with the schema of the proof the client sends back. */
 export function signInExtension(challenge: SignInChallenge): JsonObject {
-  return { ...challenge };
+  return { ...challenge, schema: structuredClone(proofSchema) };
 }

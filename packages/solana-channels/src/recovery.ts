@@ -5,7 +5,7 @@ import {
   CHANNEL_PROGRAM, OPEN_SLOT_WINDOW, channelAddress, channelError, checkChannel, decodeChannel, distributeInstruction,
   finalizeInstruction, reclaimInstruction, sealInstruction, type ChannelBinding, type ChannelState,
 } from "./codec.js";
-import { buildTransaction, checkMint, checkNetwork, checkPayoutAccounts, getChannel, signAndSubmit, type ChannelConnection } from "./transport.js";
+import { buildTransaction, checkMint, checkNetwork, getChannel, signAndSubmit, type ChannelConnection } from "./transport.js";
 
 export type DiscoveryRole = "payer" | "payee" | "authorizer" | "rentPayer";
 const offsets: Record<DiscoveryRole, number> = { payer: 88, payee: 120, authorizer: 152, rentPayer: 216 };
@@ -78,7 +78,8 @@ export interface RecoveryOptions extends ChannelConnection {
 }
 export type RecoveryOutcome =
   | { channelId: string; status: "waiting" | "unresolved" | "complete" }
-  | { channelId: string; status: "submitted" | "pending"; transaction: string };
+  | { channelId: string; status: "submitted" | "pending"; transaction: string }
+  | { channelId: string; status: "failed"; reason: string };
 
 export class ChannelRecovery {
   constructor(private readonly options: RecoveryOptions) {
@@ -128,7 +129,6 @@ export class ChannelRecovery {
         salt: state.salt, slot: state.slot, grace: state.grace, receiver: destination.receiver, tokenProgram: destination.tokenProgram };
       await checkChannel(state, binding);
       await checkMint(connection, state.mint, destination.tokenProgram);
-      await checkPayoutAccounts(connection, binding, destination.treasury);
       if (state.status === 0) instructions.push(sealInstruction(channel, sponsor.address, false));
       if (state.status === 2) instructions.push(finalizeInstruction(channel));
       instructions.push(distributeInstruction(binding, destination.treasury));
@@ -138,18 +138,23 @@ export class ChannelRecovery {
     if (!fresh || fingerprint(fresh) !== stamp) return { channelId, status: fresh ? "waiting" : "complete" };
     const tx = await buildTransaction(connection, sponsor.address, instructions);
     const simulation = await connection.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
-    if (simulation.value.err) {
+    const submitted = simulation.value.err ? undefined : await signAndSubmit(connection, sponsor, tx);
+    if (!submitted || submitted.state === "failed") {
       const changed = await getChannel(connection, channel);
       if (!changed || fingerprint(changed) !== stamp) return { channelId, status: changed ? "waiting" : "complete" };
-      throw new PaymentError("invalid_svm_channel_recovery_simulation");
+      return channelError(submitted ? "recovery_failed" : "recovery_simulation");
     }
-    const submitted = await signAndSubmit(connection, sponsor, tx);
-    return { channelId, status: submitted.confirmed ? "submitted" : "pending", transaction: submitted.signature };
+    return { channelId, status: submitted.state === "confirmed" ? "submitted" : "pending", transaction: submitted.signature };
   }
   async runAll(): Promise<RecoveryOutcome[]> {
     const channels = await this.scan();
     const results: RecoveryOutcome[] = [];
-    for (const channel of channels) results.push(await this.run(channel.address));
+    for (const { address } of channels) {
+      try { results.push(await this.run(address)); }
+      catch (error) {
+        results.push({ channelId: address.toBase58(), status: "failed", reason: error instanceof PaymentError ? error.code : "invalid_svm_channel_recovery_failed" });
+      }
+    }
     return results;
   }
 }

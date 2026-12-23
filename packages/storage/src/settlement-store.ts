@@ -1,46 +1,21 @@
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, rmdir, unlink } from "node:fs/promises";
-import { join } from "node:path";
-import { PaymentError, randomHex } from "@x402-typescript/core";
+import { randomHex } from "@x402-typescript/core";
 import type { SettlementStore } from "@x402-typescript/core";
+import { JsonFileStore } from "./json-file-store.js";
 
 type Entry = { token: string; until: number; pending: boolean; reference?: string };
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
-const exists = (error: unknown) => (error as NodeJS.ErrnoException).code === "EEXIST";
 
 export class FileSettlementStore implements SettlementStore {
-  constructor(private readonly directory: string, private readonly lockTimeoutMs = 60_000) {}
+  private readonly files: JsonFileStore<Entry>;
 
-  private async update<T>(key: string, action: (entry: Entry | undefined) => { entry?: Entry; result: T }): Promise<T> {
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const path = join(this.directory, createHash("sha256").update(key).digest("hex"));
-    const lock = path + ".lock", deadline = Date.now() + this.lockTimeoutMs;
-    for (;;) {
-      try { await mkdir(lock, { mode: 0o700 }); break; }
-      catch (error) {
-        if (!exists(error)) throw error;
-        if (Date.now() >= deadline) throw new PaymentError("settlement_store_busy");
-        await new Promise<void>((resolve) => setTimeout(resolve, 20));
-      }
-    }
-    try {
-      let current: Entry | undefined;
-      try { current = JSON.parse(await readFile(path, "utf8")) as Entry; }
-      catch (error) { if (!missing(error)) throw error; }
+  constructor(directory: string, lockTimeoutMs = 60_000) {
+    this.files = new JsonFileStore(directory, { busyCode: "settlement_store_busy", lockTimeoutMs });
+  }
+
+  private update<T>(key: string, action: (entry: Entry | undefined) => { entry?: Entry; result: T }): Promise<T> {
+    return this.files.update(key, (current) => {
       const { entry, result } = action(current);
-      if (entry && entry !== current) {
-        const temporary = path + "." + randomBytes(12).toString("hex");
-        try {
-          const file = await open(temporary, "wx", 0o600);
-          try { await file.writeFile(JSON.stringify(entry)); await file.sync(); }
-          finally { await file.close(); }
-          await rename(temporary, path);
-        } finally { await unlink(temporary).catch(() => {}); }
-      } else if (!entry && current) await unlink(path);
-      const directory = await open(this.directory, "r");
-      try { await directory.sync(); } finally { await directory.close(); }
-      return result;
-    } finally { await rmdir(lock); }
+      return { ...(entry ? { record: entry } : {}), result };
+    });
   }
 
   claim(key: string, current: number, until: number): Promise<string | undefined> {

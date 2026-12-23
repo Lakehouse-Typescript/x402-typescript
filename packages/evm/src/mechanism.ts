@@ -2,16 +2,18 @@ import {
   type Address, type Hex, encodeFunctionData, encodePacked, parseAbi, parseSignature, zeroAddress,
 } from "viem";
 import {
-  PaymentError, isObject, randomHex, transactionProof,
+  MemorySettlementStore, PaymentError, SentTransactions, canonical, isObject, randomHex, sha256, transactionProof,
 } from "@x402-typescript/core";
 import type {
-  CreateContext, JsonObject, Mechanism, Network, PaymentContext, ProofNetwork, ProofStore, SettleContext, VerifyContext,
+  CreateContext, JsonObject, Mechanism, Network, PaymentContext, ProofNetwork, ProofStore, SettleContext, Settlement, SettlementStore,
+  VerifyContext,
 } from "@x402-typescript/core";
 import {
   address, authorization, authorizationData, chainId, exactProxy, hex, nativeAsset, permit2,
   permitAuthorization, permitData, permitNonce, uint, upto3009Proxy, uptoNonce, uptoPermitProxy,
 } from "./encoding.js";
 import type { Authorization, PermitAuthorization } from "./encoding.js";
+import { isMined } from "./transport.js";
 import type { ContractCall, EvmSigner, EvmTransport } from "./transport.js";
 import { createGasSponsorship, permitTuple, prepareGasSponsorship } from "./gas.js";
 import type { ApprovalBundle, GasSponsoringOptions } from "./gas.js";
@@ -48,6 +50,11 @@ export interface EvmOptions {
   scheme?: "exact" | "upto";
   signer?: EvmSigner;
   transport?: EvmTransport;
+  /**
+   * Remembers sent transactions whose outcome is unknown, so that a retry looks them up instead of sending them again.
+   * The default lives in memory. Facilitators that run several processes should share one.
+   */
+  store?: SettlementStore;
   now?: () => number;
   delegation?: (context: CreateContext) => Promise<{ delegationManager: Address; permissionContext: Hex; delegator: Address }>;
   delegationGasLimit?: bigint;
@@ -100,11 +107,16 @@ export function evmInstrumentNetwork(options: Pick<EvmOptions, "network" | "sign
   return { ...evmProofNetwork(options), modes: ["instrument"] };
 }
 
+/** How long a sent transaction with an unknown outcome is remembered. */
+const pendingSeconds = 3600;
+interface Sent { reference: string; transaction: Hex; amount: string; payer: Address }
+
 export function evmMechanism(options: EvmOptions): Mechanism {
   const scheme = options.scheme ?? "exact";
   const sample = { network: options.network } as PaymentContext["requirements"];
   const id = chainId(sample);
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
+  const sent = new SentTransactions(options.store ?? new MemorySettlementStore(), now);
   const upto = scheme === "upto";
   const proofNetwork = evmProofNetwork(options);
   const proof = !upto && options.proof ? transactionProof({
@@ -123,6 +135,7 @@ export function evmMechanism(options: EvmOptions): Mechanism {
     if (req.network !== options.network || req.scheme !== scheme) fail("invalid_network");
     address(req.asset); address(req.payTo); uint(req.amount);
     if (Array.isArray(req.extra?.splits) && req.extra.splits.length) fail("unsupported_payment_splits");
+    if (context.method === "transaction-proof" && req.extra?.internalNativeTransfers === true) fail("invalid_payment_requirements");
   }
   function facilitatorAddress(req: PaymentContext["requirements"]): Address {
     return address(req.extra?.facilitatorAddress);
@@ -177,6 +190,10 @@ export function evmMechanism(options: EvmOptions): Mechanism {
       const manager = address(payload.delegationManager);
       const delegator = address(payload.delegator);
       const permission = hex(payload.permissionContext);
+      const [code, balance] = await Promise.all([rpc.code ? rpc.code(manager) : fail("payment_rpc_unavailable"),
+        rpc.read({ address: address(req.asset), abi: tokenAbi, functionName: "balanceOf", args: [delegator] })]);
+      if (!code || code === "0x") return fail("invalid_evm_payload");
+      if (BigInt(balance as bigint) < uint(amount)) return fail("insufficient_funds");
       const transfer = encodeFunctionData({ abi: tokenAbi, functionName: "transfer", args: [address(req.payTo), uint(amount)] });
       const execution = encodePacked(["address", "uint256", "bytes"], [address(req.asset), 0n, transfer]);
       const mode = ("0x" + "00".repeat(32)) as Hex;
@@ -197,7 +214,8 @@ export function evmMechanism(options: EvmOptions): Mechanism {
         }
       }
       const target = upto ? upto3009Proxy : address(req.payTo);
-      if (!same(auth.to, target) || auth.value !== signedAmount) return fail("invalid_exact_evm_payload_authorization_value_mismatch");
+      if (!same(auth.to, target)) return fail("invalid_exact_evm_payload_recipient_mismatch");
+      if (auth.value !== signedAmount) return fail("invalid_exact_evm_payload_authorization_value_mismatch");
       if (upto) {
         if (!rpc.sender || !same(rpc.sender, facilitatorAddress(req))) return fail("invalid_upto_evm_eip3009_facilitator_mismatch");
         if (!same(auth.nonce, uptoNonce(req, hex(payload.salt, 32)))) return fail("invalid_upto_evm_eip3009_nonce_mismatch");
@@ -207,7 +225,8 @@ export function evmMechanism(options: EvmOptions): Mechanism {
       }
       if (upto && amount === "0") return { payer: auth.from, amount };
       const time = BigInt(now());
-      if (uint(auth.validAfter) >= time || uint(auth.validBefore) <= time) return fail("invalid_exact_evm_payload_authorization_valid_before");
+      if (uint(auth.validAfter) >= time) return fail("invalid_exact_evm_payload_authorization_valid_after");
+      if (uint(auth.validBefore) <= time) return fail("invalid_exact_evm_payload_authorization_valid_before");
       const [balance, used] = await Promise.all([
         rpc.read({ address: address(req.asset), abi: tokenAbi, functionName: "balanceOf", args: [auth.from] }),
         rpc.read({ address: address(req.asset), abi: tokenAbi, functionName: "authorizationState", args: [auth.from, auth.nonce] }),
@@ -225,7 +244,7 @@ export function evmMechanism(options: EvmOptions): Mechanism {
         } };
       }
       const common = [auth.from, auth.to, uint(auth.value), uint(auth.validAfter), uint(auth.validBefore), auth.nonce];
-      if (signature.length === 132) {
+      if (signature.length === 132 && ["00", "01", "1b", "1c"].includes(signature.slice(-2).toLowerCase())) {
         const parsed = parseSignature(signature);
         const v = Number(parsed.yParity) + 27;
         return { payer: auth.from, amount, call: { address: address(req.asset), abi: tokenAbi, functionName: "transferWithAuthorization", args: [...common, v, parsed.r, parsed.s] } };
@@ -274,29 +293,90 @@ export function evmMechanism(options: EvmOptions): Mechanism {
     return fail("unsupported_asset_transfer_method");
   }
 
+  /** The key names the authorization, which works once. The binding covers everything the payment says about it. */
+  async function identify(context: VerifyContext): Promise<{ key: string; binding: string }> {
+    const { accepted, payload } = context.payment;
+    const binding = await sha256(new TextEncoder().encode(canonical({ accepted, payload })));
+    let name = binding;
+    if (context.method === "eip3009") {
+      const { from, nonce } = authorization(payload.authorization);
+      name = [accepted.asset, from, nonce].join(":").toLowerCase();
+    } else if (context.method === "permit2") {
+      const { from, nonce } = permitAuthorization(payload.permit2Authorization);
+      name = [accepted.asset, from, permitNonce(nonce)].join(":").toLowerCase();
+    }
+    return { key: ["evm", options.network, scheme, context.method, name].join(":"), binding };
+  }
+  /** What was sent for this payment, unless a request already got its outcome. */
+  async function sentBefore({ key, binding }: { key: string; binding: string }): Promise<Sent | undefined> {
+    const reference = await sent.find(key);
+    if (reference === undefined) return undefined;
+    const [transaction, amount, payer, bound] = reference.split("|");
+    return bound === binding ? { reference, transaction: transaction as Hex, amount: amount!, payer: payer as Address } : fail("duplicate_settlement");
+  }
+
   async function verify(context: VerifyContext) {
+    if (context.method === "transaction-proof") {
+      checkTerms(context);
+      return proof?.verify?.(context) ?? fail("unsupported_scheme");
+    }
+    // A malformed payment has no key. The checks in `callFor` name what is wrong with it.
+    const slot = await identify(context).catch(() => undefined), before = slot && await sentBefore(slot);
+    if (before) {
+      // Once the authorization has expired, the operation may only run again if the payment is already on the chain.
+      const { payload } = context.payment;
+      const expiry = context.method === "eip3009" ? authorization(payload.authorization).validBefore
+        : context.method === "permit2" ? permitAuthorization(payload.permit2Authorization).deadline : undefined;
+      if (expiry !== undefined && uint(expiry) <= BigInt(now()) && !await isMined(transport(), before.transaction)) return fail("settlement_pending");
+      return { isValid: true, payer: before.payer };
+    }
     const { call, bundle, payer } = await callFor(context);
     if (!call) return fail("invalid_evm_payload");
     if (bundle) await transport().approvalRelay!.simulate(bundle);
     else await transport().simulate(call);
     return { isValid: true, payer };
   }
-  async function settle(context: SettleContext) {
-    if (context.method === "transaction-proof") return proof?.settle?.(context) ?? fail("unsupported_scheme");
+  async function settle(context: SettleContext): Promise<Settlement> {
+    if (context.method === "transaction-proof") {
+      checkTerms(context);
+      return proof?.settle?.(context) ?? fail("unsupported_scheme");
+    }
+    const slot = await identify(context).catch(() => undefined), before = slot && await sentBefore(slot);
+    if (before) return finish(context, slot.key, before);
     const { call, bundle, payer, amount } = await callFor(context);
     const rpc = transport();
     if (!call && upto && amount === "0") {
       return { success: true, transaction: "", network: options.network, payer, amount };
     }
-    if (!call) return fail("invalid_evm_payload");
+    if (!call || !slot) return fail("invalid_evm_payload");
     if (bundle) await rpc.approvalRelay!.simulate(bundle);
     else await rpc.simulate(call);
-    const transaction = bundle ? await rpc.approvalRelay!.send(bundle) : await rpc.send(call);
+    let transaction: Hex | undefined;
+    const reference = await sent.send(slot.key, now() + pendingSeconds, async () => {
+      transaction = bundle ? await rpc.approvalRelay!.send(bundle) : await rpc.send(call);
+      return [transaction, amount, payer, slot.binding].join("|");
+    });
+    if (!reference || !transaction) return fail("duplicate_settlement");
+    return finish(context, slot.key, { reference, transaction, amount, payer });
+  }
+  async function finish(context: SettleContext, key: string, record: Sent): Promise<Settlement> {
+    const result = await outcome(context, record);
+    if (result.errorReason === "settlement_pending") return result;
+    // An authorization works once, so its key stays taken after a payment. A delegation can pay again.
+    const first = await sent.collect(key, record.reference, !result.success || context.method === "erc7710").catch(() => undefined);
+    if (!result.success || first) return result;
+    // Without an answer from the store, another request may have reported this payment. It can be asked for again.
+    if (first === undefined) return { success: false, transaction: record.transaction, network: options.network, errorReason: "settlement_pending" };
+    return fail("duplicate_settlement");
+  }
+  async function outcome(context: SettleContext, { transaction, amount, payer }: Sent): Promise<Settlement> {
+    const rpc = transport();
     try {
       const status = await rpc.confirm(transaction);
       if (status === "success" && context.method === "erc7710") {
         const receipt = await rpc.proofTransaction!(transaction, context.requirements);
-        const found = receipt?.state !== "failed" && receipt?.transfers.some((transfer) =>
+        if (!receipt?.blockTime) return { success: false, transaction, network: options.network, errorReason: "settlement_pending" };
+        const found = receipt.state !== "failed" && receipt.transfers.some((transfer) =>
           same(transfer.asset, context.requirements.asset) && same(transfer.from, payer) &&
           same(transfer.to, context.requirements.payTo) && BigInt(transfer.amount) >= BigInt(amount));
         if (!found) return { success: false, transaction, network: options.network, errorReason: "settlement_transfer_missing" };
@@ -320,7 +400,10 @@ export function evmMechanism(options: EvmOptions): Mechanism {
   };
   return {
     scheme, network: options.network, defaultMethod: upto ? "permit2" : "eip3009", methods, create, verify, settle,
+    ...(upto ? { errorCodes: { method: "invalid_upto_evm_unsupported_asset_transfer_method", amount: "invalid_upto_evm_payload_settlement_exceeds_amount" } } : {}),
     ...(options.transport?.sender ? { signerAddresses: [options.transport.sender] } : {}),
+    ...(upto && options.transport?.sender ? { supportedExtra: Object.fromEntries(["permit2", "eip3009"].map((method) =>
+      [method, { facilitatorAddress: options.transport!.sender! }])) } : {}),
     ...(proof ? { supportedExtra: { "transaction-proof": {
       "transaction-proof": { bindingModes: proofNetwork.modes, maxTimeoutSeconds: options.proof!.maxTimeoutSeconds, internalNativeTransfers: false },
     } } } : {}),

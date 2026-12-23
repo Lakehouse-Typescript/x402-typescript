@@ -10,6 +10,7 @@ export const CHANNEL_PROGRAM = new PublicKey("CHNLxYvVA28MJP9PrFuDXccuoGXAx7jBac
 export const MAINNET_TREASURY = new PublicKey("Cs2zdfUNonRdRGsiZUQQLdTxzxVvJZmgiX2mpLYKuEqP");
 export const ED25519_PROGRAM = new PublicKey("Ed25519SigVerify111111111111111111111111111");
 export const MEMO_PROGRAM = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+export const LIGHTHOUSE_PROGRAM = new PublicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
 export const EVENT_AUTHORITY = PublicKey.findProgramAddressSync([Buffer.from("event_authority")], CHANNEL_PROGRAM)[0];
 export const OPEN_SLOT_WINDOW = 1500n;
 const max64 = (1n << 64n) - 1n;

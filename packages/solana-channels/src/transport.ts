@@ -1,16 +1,16 @@
 import {
   ComputeBudgetProgram, type AccountInfo, type Connection, type MessageV0, type PublicKey,
-  TransactionInstruction, TransactionMessage, VersionedTransaction,
+  TransactionInstruction, TransactionMessage, VersionedTransaction, type VersionedTransactionResponse,
 } from "@solana/web3.js";
-import { associatedTokenAddress, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@x402-typescript/solana";
+import { associatedTokenAddress, broadcast, landed, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@x402-typescript/solana";
 import type { SolanaSigner } from "@x402-typescript/solana";
-import { PaymentError, randomHex } from "@x402-typescript/core";
+import { PaymentError, randomHex, type SettlementStore } from "@x402-typescript/core";
 import { Buffer } from "buffer";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import {
-  CHANNEL_PROGRAM, MEMO_PROGRAM, OPEN_SLOT_WINDOW, channelAddress, channelError, decodeChannel,
-  openInstruction, type ChannelBinding, type ChannelState,
+  CHANNEL_PROGRAM, LIGHTHOUSE_PROGRAM, MEMO_PROGRAM, OPEN_SLOT_WINDOW, channelAddress, channelError, decodeChannel,
+  openInstruction, publicKey, type ChannelBinding, type ChannelState,
 } from "./codec.js";
 
 export interface ChannelConnection {
@@ -88,10 +88,12 @@ export async function getChannel(connection: Connection, address: PublicKey): Pr
 
 export async function buildSetup(
   connection: Connection, binding: ChannelBinding, instruction: TransactionInstruction, wallet: SolanaSigner,
-  memo?: string, bindingMemo?: string,
+  memo?: string, bindingMemo?: string, recentBlockhash?: unknown,
 ): Promise<string> {
   if (!wallet.address.equals(binding.payer)) return channelError("payer");
-  const { blockhash } = await connection.getLatestBlockhash("confirmed");
+  let blockhash: string | undefined;
+  try { if (recentBlockhash !== undefined) blockhash = publicKey(recentBlockhash).toBase58(); } catch { /* Fetch a current blockhash. */ }
+  blockhash ??= (await connection.getLatestBlockhash("confirmed")).blockhash;
   const memos = [memo ?? randomHex(16), ...(bindingMemo === undefined ? [] : [bindingMemo])];
   const ix = [instruction, ...memos.map((data) => new TransactionInstruction({
     programId: MEMO_PROGRAM, keys: [], data: Buffer.from(data, "utf8"),
@@ -107,23 +109,28 @@ export async function buildSetup(
   return Buffer.from(bytes).toString("base64");
 }
 export function buildOpen(
-  connection: Connection, binding: ChannelBinding, deposit: bigint, wallet: SolanaSigner, memo?: string,
+  connection: Connection, binding: ChannelBinding, deposit: bigint, wallet: SolanaSigner, memo?: string, recentBlockhash?: unknown,
 ): Promise<string> {
-  return buildSetup(connection, binding, openInstruction(binding, deposit), wallet, memo);
+  return buildSetup(connection, binding, openInstruction(binding, deposit), wallet, memo, undefined, recentBlockhash);
 }
 function matchesInstruction(ix: TransactionInstruction, expected: TransactionInstruction): boolean {
   if (!ix.programId.equals(expected.programId) || !ix.data.equals(expected.data) || ix.keys.length !== expected.keys.length) return false;
   return ix.keys.every((key, i) => key.pubkey.equals(expected.keys[i]!.pubkey));
 }
 export function inspectSetup(
-  encoded: unknown, binding: ChannelBinding, expected: TransactionInstruction, memo?: string, bindingMemo?: string, allowMissingMemo = false,
+  encoded: unknown, binding: ChannelBinding, expected: TransactionInstruction, memo?: string, bindingMemo?: string,
+  memoPolicy: "required" | "optional" | "any" = "required",
 ): VersionedTransaction {
-  if (typeof encoded !== "string" || encoded.length > 1644 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return channelError("transaction");
+  if (typeof encoded !== "string" || encoded.length > 5464 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return channelError("transaction");
   const bytes = Buffer.from(encoded, "base64");
-  if (bytes.length > 1232 || bytes.toString("base64") !== encoded) return channelError("transaction");
+  if (bytes.toString("base64") !== encoded) return channelError("transaction");
+  // A version 1 transaction starts with its message; earlier formats put the signatures first.
+  if ((bytes[0]! < 0x80 ? bytes[1 + bytes[0]! * 64] ?? 0 : bytes[0]!) > 0x80) throw new PaymentError("unsupported_transaction_version");
+  if (bytes.length > 1232) return channelError("transaction_size");
   let tx: VersionedTransaction;
   try { tx = VersionedTransaction.deserialize(bytes); } catch { return channelError("transaction"); }
-  if (tx.version !== 0 || tx.message.addressTableLookups.length) return channelError("transaction_version");
+  if (tx.version !== 0) throw new PaymentError("unsupported_transaction_version");
+  if (tx.message.addressTableLookups.length) return channelError("transaction");
   const message = tx.message as MessageV0, keys = message.staticAccountKeys;
   if (message.header.numRequiredSignatures !== 2 || !keys[0]?.equals(binding.feePayer) ||
       binding.payer.equals(binding.feePayer)) return channelError("signers");
@@ -137,7 +144,7 @@ export function inspectSetup(
   }
   expected.keys.forEach((key) => permit(key.pubkey, key.isWritable, key.isSigner));
   permit(binding.feePayer, true, true); permit(CHANNEL_PROGRAM);
-  let opened = false, memoCount = 0, bound = false, budgetLimit = false, budgetPrice = false;
+  let opened = false, memoCount = 0, guards = 0, bound = false, budgetLimit = false, budgetPrice = false;
   for (const compiled of message.compiledInstructions) {
     const program = keys[compiled.programIdIndex];
     if (!program) return channelError("transaction");
@@ -160,19 +167,24 @@ export function inspectSetup(
       if (!matchesInstruction(ix, expected)) return channelError("open_instruction");
       opened = true; continue;
     }
-    if (program.equals(MEMO_PROGRAM) && opened && !accounts.length && data.length <= 256) {
+    if (program.equals(LIGHTHOUSE_PROGRAM) && opened && guards < 3 && !accounts.some((key) => key.equals(binding.feePayer))) {
+      permit(LIGHTHOUSE_PROGRAM); accounts.forEach((key) => permit(key));
+      guards++; continue;
+    }
+    if (program.equals(MEMO_PROGRAM) && opened && !accounts.length) {
       permit(MEMO_PROGRAM);
       if (bindingMemo !== undefined && data.equals(Buffer.from(bindingMemo, "utf8")) && !bound) {
         bound = true; continue;
       }
-      if (memoCount || (memo !== undefined ? !data.equals(Buffer.from(memo, "utf8")) : !/^[0-9a-f]{32,}$/.test(data.toString("utf8")))) {
-        return channelError("memo");
-      }
+      if (memo !== undefined ? memoCount > 0 || !data.equals(Buffer.from(memo, "utf8"))
+        : memoPolicy !== "any" && (memoCount > 0 || (memoPolicy === "required" && !/^[0-9a-f]{32,}$/i.test(data.toString("utf8"))))) return channelError("memo");
       memoCount++; continue;
     }
     return channelError("instruction");
   }
-  if (!opened || (memoCount !== 1 && !(allowMissingMemo && memoCount === 0)) || (bindingMemo !== undefined && !bound)) return channelError("transaction");
+  if (guards + memoCount > 4) return channelError("instruction");
+  const memoRequired = memoPolicy === "required" || (memoPolicy === "any" && memo !== undefined);
+  if (!opened || (memoRequired && memoCount !== 1) || (bindingMemo !== undefined && !bound)) return channelError("transaction");
   for (let i = 0; i < keys.length; i++) {
     const allowed = permitted.get(keys[i]!.toBase58());
     if (!allowed || message.isAccountWritable(i) !== allowed.writable || message.isAccountSigner(i) !== allowed.signer) return channelError("privileges");
@@ -181,15 +193,18 @@ export function inspectSetup(
   return tx;
 }
 export function inspectOpen(encoded: unknown, binding: ChannelBinding, deposit: bigint, memo?: string): VersionedTransaction {
-  return inspectSetup(encoded, binding, openInstruction(binding, deposit), memo);
+  return inspectSetup(encoded, binding, openInstruction(binding, deposit), memo, undefined, "any");
+}
+/** Facilitators compare the slot with their own, possibly older, view of the chain. */
+export async function chooseOpenSlot(connection: Connection, hint: unknown): Promise<number> {
+  const current = await connection.getSlot("finalized");
+  return Number.isSafeInteger(hint) && Number(hint) > 0 && current - Number(hint) < 1200 ? Math.min(current, Number(hint)) : current;
 }
 export async function checkOpenSlot(connection: Connection, slot: bigint): Promise<void> {
   const current = BigInt(await connection.getSlot("confirmed"));
   if (slot > current || current - slot > OPEN_SLOT_WINDOW) return channelError("open_slot");
 }
-export async function signAndSubmit(
-  connection: Connection, sponsor: SolanaSigner, tx: VersionedTransaction, allowPayerSignature = false,
-): Promise<{ signature: string; confirmed: boolean }> {
+async function signTransaction(sponsor: SolanaSigner, tx: VersionedTransaction, allowPayerSignature: boolean): Promise<{ signature: string; bytes: Uint8Array }> {
   const message = Buffer.from(tx.message.serialize());
   const keys = tx.message.staticAccountKeys;
   if (!keys[0]?.equals(sponsor.address)) return channelError("signer");
@@ -201,16 +216,83 @@ export async function signAndSubmit(
     if (!allowPayerSignature || !original[i]?.equals(Buffer.from(signed.signatures[i]!)) ||
         !nacl.sign.detached.verify(message, signed.signatures[i]!, keys[i]!.toBytes())) return channelError("signer");
   }
-  const signature = bs58.encode(signed.signatures[0]);
-  try {
-    const submitted = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false, maxRetries: 2 });
-    if (submitted !== signature) return { signature, confirmed: false };
-    const result = await connection.confirmTransaction(signature, "confirmed");
-    if (result.value.err) return { signature, confirmed: false };
-    const landed = await connection.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
-    return { signature, confirmed: !!landed?.meta && !landed.meta.err &&
-      Buffer.from(landed.transaction.message.serialize()).equals(message) };
-  } catch { return { signature, confirmed: false }; }
+  return { signature: bs58.encode(signed.signatures[0]), bytes: signed.serialize() };
+}
+/** A failed submission without a signature never reached the network. */
+export interface Submission { state: "confirmed" | "failed" | "pending"; signature: string; transaction?: VersionedTransactionResponse }
+export async function signAndSubmit(
+  connection: Connection, sponsor: SolanaSigner, tx: VersionedTransaction, allowPayerSignature = false,
+): Promise<Submission> {
+  const { signature, bytes } = await signTransaction(sponsor, tx, allowPayerSignature);
+  if (!await broadcast(connection, bytes)) return { state: "failed", signature: "" };
+  return { state: (await landed(connection, signature, sponsor.address)).state, signature };
+}
+export interface SubmitOnce {
+  connection: Connection;
+  sponsor: SolanaSigner;
+  store: SettlementStore;
+  key: string;
+  detail: string;
+  now: number;
+  /** Seconds a sent transaction stays reconcilable. */
+  retention?: number;
+  /** Runs before the key is claimed, and only when nothing was sent for it yet. */
+  check(): Promise<void>;
+  build(): Promise<VersionedTransaction>;
+  /** Reads the state the transaction leaves behind; false means the node does not show it yet. */
+  confirm?(): Promise<boolean>;
+  allowPayerSignature?: boolean;
+}
+const blockhashLifetime = 120;
+/** Sends one transaction per key. Repeating the call reconciles that transaction, and one caller gets its result. */
+export async function submitOnce(options: SubmitOnce): Promise<Submission> {
+  const { connection, sponsor, store, key, detail, now } = options;
+  let token = await store.resume(key, now), signature = "", sentAt = now;
+  if (token) {
+    const [sent = "", time, ...rest] = (await store.reference(key) ?? "").split(":");
+    if (!sent || rest.join(":") !== detail) { await store.markPending(key, token); throw new PaymentError("duplicate_settlement"); }
+    signature = sent; sentAt = Number(time);
+  } else {
+    await options.check();
+    token = await store.claim(key, now, now + (options.retention ?? blockhashLifetime));
+    if (!token) throw new PaymentError("duplicate_settlement");
+    try {
+      const signed = await signTransaction(sponsor, await options.build(), options.allowPayerSignature === true);
+      signature = signed.signature;
+      await store.markPending(key, token, signature + ":" + now + ":" + detail);
+      if (!await broadcast(connection, signed.bytes)) { await store.release(key, token); return { state: "failed", signature: "" }; }
+    } catch (error) { await store.release(key, token); throw error; }
+    token = undefined;
+  }
+  const result = await landed(connection, signature, sponsor.address);
+  let { state } = result;
+  if (state === "confirmed" && options.confirm) {
+    let shown = false;
+    for (let i = 0; i < 5 && !shown; i++) {
+      if (i) await new Promise<void>((resolve) => setTimeout(resolve, 400));
+      try { shown = await options.confirm(); } catch { /* The next read may reach a node that has caught up. */ }
+    }
+    if (!shown) state = "pending";
+  }
+  if (state === "pending") {
+    // The network can no longer accept a transaction this old, so a missing one never landed.
+    if (token && result.state === "pending" && now - sentAt > blockhashLifetime) { await store.release(key, token); return submitOnce(options); }
+    if (token) await store.markPending(key, token);
+    return { state, signature };
+  }
+  token ??= await store.resume(key, now);
+  if (!token) throw new PaymentError("duplicate_settlement");
+  if (state === "failed") await store.release(key, token);
+  return { state, signature, ...(result.state === "confirmed" ? { transaction: result.transaction } : {}) };
+}
+/** Reads what a confirmed transaction moved into an owner's token account. */
+export function receivedAmount(transaction: VersionedTransactionResponse, mint: PublicKey, owner: PublicKey, tokenProgram: PublicKey): bigint | undefined {
+  const { meta } = transaction, account = associatedTokenAddress(mint, owner, tokenProgram);
+  const index = transaction.transaction.message.staticAccountKeys.findIndex((key) => key.equals(account));
+  if (index < 0 || !meta?.preTokenBalances || !meta.postTokenBalances) return undefined;
+  const [before, after] = [meta.preTokenBalances, meta.postTokenBalances].map((balances) =>
+    BigInt(balances.find((item) => item.accountIndex === index && item.mint === mint.toBase58())?.uiTokenAmount.amount ?? "0"));
+  return after! - before!;
 }
 export async function buildTransaction(connection: Connection, feePayer: PublicKey, instructions: TransactionInstruction[]): Promise<VersionedTransaction> {
   const { blockhash } = await connection.getLatestBlockhash("confirmed");

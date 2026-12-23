@@ -16,15 +16,16 @@ export function isValidRouteTemplate(value: unknown): value is string {
 
 function safeSchema(schema: unknown): asserts schema is JsonObject {
   let nodes = 0;
-  function visit(value: unknown, depth: number): void {
+  /** Under `named`, keys are names that the schema's author chose, such as a property called `pattern`. */
+  function visit(value: unknown, depth: number, named = false): void {
     if (++nodes > 20_000 || depth > 64) throw new PaymentError("invalid_bazaar_schema");
     if (Array.isArray(value)) { for (const item of value) visit(item, depth + 1); return; }
     if (!isObject(value)) return;
     for (const [key, child] of Object.entries(value)) {
-      if (["__proto__", "constructor", "prototype", "$async", "$dynamicRef", "$recursiveRef"].includes(key) ||
-          ((key === "$ref" || key === "$id") && (typeof child !== "string" || !child.startsWith("#"))) ||
-          key === "pattern" || key === "patternProperties") throw new PaymentError("invalid_bazaar_schema");
-      visit(child, depth + 1);
+      if (["__proto__", "constructor", "prototype"].includes(key) || (!named &&
+          (["$async", "$dynamicRef", "$recursiveRef", "pattern", "patternProperties"].includes(key) ||
+          ((key === "$ref" || key === "$id") && (typeof child !== "string" || !child.startsWith("#")))))) throw new PaymentError("invalid_bazaar_schema");
+      visit(child, depth + 1, !named && ["properties", "$defs", "definitions", "dependentSchemas"].includes(key));
     }
   }
   if (!isObject(schema) || schema.$schema !== draft) throw new PaymentError("invalid_bazaar_schema");
@@ -80,6 +81,37 @@ export interface CatalogEntry {
   accepts: PaymentRequirements[];
   extensions: string[];
   routeTemplate?: string;
+  /** ISO 8601 time of the last payment that described this resource. */
+  lastUpdated: string;
+}
+
+/** A resource as listed by the discovery endpoints. */
+export interface DiscoveredResource {
+  resource: string;
+  type: "http" | "mcp";
+  x402Version: 2;
+  accepts: PaymentRequirements[];
+  lastUpdated: string;
+  description?: string;
+  mimeType?: string;
+  serviceName?: string;
+  tags?: string[];
+  iconUrl?: string;
+  extensions: JsonObject;
+}
+
+export function discoveredResource(entry: CatalogEntry): DiscoveredResource {
+  const { url, ...metadata } = entry.resource;
+  return {
+    resource: url, type: entry.type, x402Version: 2, accepts: entry.accepts, lastUpdated: entry.lastUpdated, ...metadata,
+    extensions: {
+      ...Object.fromEntries(entry.extensions.map((name) => [name, {}])),
+      bazaar: {
+        info: { input: entry.input, ...(entry.output ? { output: entry.output } : {}) },
+        ...(entry.routeTemplate ? { routeTemplate: entry.routeTemplate } : {}),
+      },
+    },
+  };
 }
 
 export interface CatalogFilter {
@@ -113,6 +145,7 @@ export class DiscoveryCatalog {
         resource: { ...resource, url: template ? `${url.origin}${template}` : resource.url },
         type: info.input.type as "http" | "mcp", input: structuredClone(info.input),
         accepts: [structuredClone(payment.accepted)], extensions: Object.keys(payment.extensions ?? {}),
+        lastUpdated: new Date().toISOString(),
         ...(info.output ? { output: structuredClone(info.output) } : {}),
         ...(template ? { routeTemplate: template } : {}),
       };
@@ -128,7 +161,9 @@ export class DiscoveryCatalog {
     }
   }
 
-  list(filter: CatalogFilter = {}): { resources: CatalogEntry[]; pagination: { limit: number; cursor: string | null }; partialResults: boolean } {
+  list(filter: CatalogFilter = {}): {
+    resources: CatalogEntry[]; total: number; pagination: { limit: number; cursor: string | null }; partialResults: boolean;
+  } {
     const limit = Math.max(1, Math.min(100, Math.trunc(filter.limit ?? 20) || 20));
     const offset = Math.max(0, Math.trunc(filter.offset ?? 0) || 0);
     const query = filter.query?.toLowerCase().trim();
@@ -139,7 +174,7 @@ export class DiscoveryCatalog {
         (!filter.scheme || r.scheme === filter.scheme) && (!filter.network || r.network === filter.network)) &&
       (!query || JSON.stringify([entry.resource, entry.input]).toLowerCase().includes(query)));
     const end = offset + limit;
-    return { resources: structuredClone(matches.slice(offset, end)), pagination: { limit, cursor: end < matches.length ? String(end) : null }, partialResults: end < matches.length };
+    return { resources: structuredClone(matches.slice(offset, end)), total: matches.length, pagination: { limit, cursor: end < matches.length ? String(end) : null }, partialResults: end < matches.length };
   }
 
   handle(request: Request): Response | undefined {
@@ -158,6 +193,9 @@ export class DiscoveryCatalog {
         filter[key] = Number(value);
       }
     }
-    return Response.json(this.list(filter));
+    const { resources, total, pagination, partialResults } = this.list(filter);
+    const items = resources.map(discoveredResource);
+    return Response.json(url.pathname.endsWith("/search") ? { x402Version: 2, resources: items, pagination, partialResults } :
+      { x402Version: 2, items, pagination: { limit: pagination.limit, offset: filter.offset ?? 0, total } });
   }
 }

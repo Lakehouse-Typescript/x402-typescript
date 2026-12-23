@@ -1,8 +1,8 @@
 import {
-  type Client, type Transaction, Wallet, hashes, rippleTimeToUnixTime, xrpToDrops,
+  type Client, type SubmittableTransaction, type Transaction, Wallet, hashes, rippleTimeToUnixTime, xrpToDrops,
 } from "xrpl";
 import { compareAmounts, isDecimalAmount, isObject } from "@x402-typescript/core";
-import { currency, drops, fail, hex, uint32 } from "./codec.js";
+import { currency, decodeBlob, drops, fail, hex, uint32 } from "./codec.js";
 
 export interface XrplLedger {
   networkId: number;
@@ -48,7 +48,11 @@ export interface XrplTransport {
   fee(): Promise<string>;
   simulate(blob: string): Promise<"success" | "failed" | "unavailable">;
   preflightPayment(transaction: Record<string, unknown>, ledger: XrplLedger): Promise<boolean>;
-  submit(blob: string, lastLedger: number): Promise<XrplSubmission>;
+  /**
+   * Submits signed bytes and looks up their result. The same bytes can be submitted again. The transaction is in none of
+   * the ledgers before `firstLedger`, so when it is missing from there to `lastLedger`, it has failed for good.
+   */
+  submit(blob: string, lastLedger: number, firstLedger?: number): Promise<XrplSubmission>;
 }
 
 export interface XrplSigner {
@@ -117,7 +121,9 @@ export function xrplClientTransport(client: Client, options: XrplClientOptions):
     ]);
     const server = info.result.info;
     if (server.network_id !== options.networkId || !server.validated_ledger ||
-        !["full", "validating", "proposing"].includes(server.server_state) || !response.result.validated) return fail("network");
+        // Clio servers only serve validated ledgers and report no server_state.
+        (server.server_state !== undefined && !["full", "validating", "proposing"].includes(server.server_state)) ||
+        !response.result.validated) return fail("network");
     const data = response.result.ledger;
     return {
       networkId: options.networkId, index: response.result.ledger_index, closeTime: Math.floor(rippleTimeToUnixTime(data.close_time) / 1000),
@@ -157,7 +163,12 @@ export function xrplClientTransport(client: Client, options: XrplClientOptions):
   }
 
   async function simulate(blob: string): Promise<"success" | "failed" | "unavailable"> {
-    try { return (await client.simulate(blob)).result.engine_result === "tesSUCCESS" ? "success" : "failed"; }
+    // The simulate API refuses signed transactions.
+    const { TxnSignature: _signature, SigningPubKey: _key, ...unsigned } = decodeBlob(blob);
+    try {
+      const response = await client.simulate(unsigned as unknown as SubmittableTransaction);
+      return response.result.engine_result === "tesSUCCESS" ? "success" : "failed";
+    }
     catch (error) {
       if (rpcError(error, ["unknownCmd", "notImpl", "unknown command", "not supported"])) return "unavailable";
       throw error;
@@ -190,7 +201,9 @@ export function xrplClientTransport(client: Client, options: XrplClientOptions):
         ((issuer.flags & 0x00040000) !== 0 && !fromLine.peer_authorized))) ||
         (destination.address !== issuer.address && (!toLine || toLine.freeze || toLine.freeze_peer ||
         ((issuer.flags & 0x00040000) !== 0 && !toLine.peer_authorized)))) return false;
-    if (fromLine && (fromLine.balance.startsWith("-") || compareAmounts(fromLine.balance, tx.SendMax.value) < 0)) return false;
+    const rate = payer.address === issuer.address || destination.address === issuer.address ? 1000000000 : issuer.transferRate ?? 1000000000;
+    const cost = rateAmount(amount.value, rate);
+    if (fromLine && (fromLine.balance.startsWith("-") || compareAmounts(fromLine.balance, cost) < 0)) return false;
     if (toLine && (toLine.balance.startsWith("-") || compareAmounts(toLine.balance, toLine.limit) > 0)) return false;
     if (toLine) {
       const b = scaled(toLine.balance);
@@ -199,8 +212,7 @@ export function xrplClientTransport(client: Client, options: XrplClientOptions):
       const shift = (n: bigint, from: number) => n * 10n ** BigInt(scale - from);
       if (shift(b.n, b.scale) + shift(a.n, a.scale) > shift(limit.n, limit.scale)) return false;
     }
-    const rate = payer.address === issuer.address || destination.address === issuer.address ? 1000000000 : issuer.transferRate ?? 1000000000;
-    return compareAmounts(tx.SendMax.value, rateAmount(amount.value, rate)) >= 0;
+    return compareAmounts(tx.SendMax.value, cost) >= 0;
   }
 
   return {
@@ -233,26 +245,32 @@ export function xrplClientTransport(client: Client, options: XrplClientOptions):
         ...(node.Expiration === undefined ? {} : { expiration: node.Expiration }) };
     },
     async fee() { return (await client.request({ command: "fee" })).result.drops.open_ledger_fee; },
-    async submit(blob, lastLedger) {
+    async submit(blob, lastLedger, firstLedger) {
+      // A node searches at most 1000 ledgers, and says so when it has all of them.
+      const range = firstLedger === undefined || lastLedger - firstLedger >= 1000 ? {} : { min_ledger: firstLedger, max_ledger: lastLedger };
       const hash = hashes.hashSignedTx(blob);
       try {
         const response = await client.submit(blob, { autofill: false });
-        if (!["tesSUCCESS", "terQUEUED", "tefALREADY"].includes(response.result.engine_result)) return { state: "pending", hash };
-        for (let i = 0; i < attempts; i++) {
-          try {
-            const tx = await client.request({ command: "tx", transaction: hash, binary: false });
-            if (tx.result.validated && tx.result.hash.toUpperCase() === hash.toUpperCase()) {
-              const meta = tx.result.meta;
-              if (!isObject(meta) || typeof meta.TransactionResult !== "string") return { state: "pending", hash };
-              return { state: meta.TransactionResult === "tesSUCCESS" ? "success" : "failed", hash, metadata: meta };
-            }
-          } catch (error) {
-            if (!rpcError(error, ["txnNotFound"])) throw error;
+        if (response.result.engine_result.startsWith("tem")) return { state: "failed", hash };
+      } catch { /* The transaction may already have reached the network. */ }
+      for (let i = 0; i < attempts; i++) {
+        let expired = false;
+        try {
+          expired = await client.getLedgerIndex() > lastLedger;
+          const tx = await client.request({ command: "tx", transaction: hash, binary: false, ...(expired ? range : {}) });
+          if (tx.result.validated && tx.result.hash.toUpperCase() === hash.toUpperCase()) {
+            const meta = tx.result.meta;
+            if (!isObject(meta) || typeof meta.TransactionResult !== "string") return { state: "pending", hash };
+            return { state: meta.TransactionResult === "tesSUCCESS" ? "success" : "failed", hash, metadata: meta };
           }
-          if (await client.getLedgerIndex() > lastLedger) return { state: "pending", hash };
-          if (i + 1 < attempts) await new Promise<void>((resolve) => setTimeout(resolve, interval));
+        } catch (error) {
+          if (expired && rpcError(error, ["txnNotFound"])) {
+            const complete = "min_ledger" in range && isObject(error) && isObject(error.data) && error.data.searched_all === true;
+            return { state: complete ? "failed" : "pending", hash };
+          }
         }
-      } catch { return { state: "pending", hash }; }
+        if (i + 1 < attempts) await new Promise<void>((resolve) => setTimeout(resolve, interval));
+      }
       return { state: "pending", hash };
     },
   };

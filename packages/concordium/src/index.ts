@@ -2,20 +2,22 @@ import { createHash } from "node:crypto";
 import {
   AccountAddress, AccountTransactionType, CborAccountAddress, CcdAmount, createTokenUpdatePayload,
   decodeTokenOperations, SequenceNumber, TokenAmount, TokenHolder, TokenId, Transaction, TransactionExpiry,
-  TransactionHash, TransactionKindString, TransactionStatusEnum, TransactionSummaryType,
+  TransactionEventTag, TransactionHash, TransactionKindString, TransactionStatusEnum, TransactionSummaryType,
 } from "@concordium/web-sdk";
-import type { AccountInfo, AccountSigner, AccountTransactionSignature, ConcordiumGRPCClient } from "@concordium/web-sdk";
+import type { AccountInfo, AccountSigner, AccountTransactionSignature, ConcordiumGRPCClient, TokenTransfer } from "@concordium/web-sdk";
 import { canonical, isObject, MemorySettlementStore, PaymentError } from "@x402-typescript/core";
 import type { JsonObject, Mechanism, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
 
 export type ConcordiumClient = Pick<ConcordiumGRPCClient,
-  "getConsensusStatus" | "getAccountInfo" | "getNextAccountNonce" | "getTokenInfo" | "sendTransaction" | "getBlockItemStatus">;
+  "getConsensusStatus" | "getAccountInfo" | "getNextAccountNonce" | "getTokenInfo" | "sendTransaction" | "getBlockItemStatus"> &
+  Partial<Pick<ConcordiumGRPCClient, "getBlockInfo">>;
 
 export interface ConcordiumOptions {
   network: `ccd:${string}`;
   client: ConcordiumClient;
   sender?: { address: string; signer: AccountSigner; numSignatures?: number };
   sponsor?: { address: string; signer: AccountSigner; numSignatures?: number };
+  sponsorSignatures?: number;
   allowedAssets?: readonly string[];
   maxEnergy?: bigint;
   minSponsorBalance?: bigint;
@@ -55,6 +57,20 @@ function signatureCount(value: unknown): number {
 }
 type Signed = Extract<Transaction.Signable, { version: 1 }>;
 
+function tokenTransfer(operations: Parameters<typeof decodeTokenOperations>[0]) {
+  const decoded = decodeTokenOperations(operations), op = decoded[0];
+  if (decoded.length !== 1 || !op || Object.keys(op).length !== 1 || !("transfer" in op) ||
+      !isObject(op.transfer) || !TokenAmount.instanceOf(op.transfer.amount) ||
+      !CborAccountAddress.instanceOf(op.transfer.recipient)) return fail("operations");
+  if (Object.keys(op.transfer).some((key) => !["amount", "recipient", "memo"].includes(key))) return fail("operations");
+  const transfer = op.transfer as TokenTransfer;
+  try {
+    const encoded = createTokenUpdatePayload(TokenId.fromString("X"), { transfer }).operations;
+    if (encoded.toString() !== operations.toString()) return fail("operations");
+  } catch { return fail("operations"); }
+  return transfer;
+}
+
 function wire(tx: Transaction.Signable): JsonObject {
   const value = Transaction.toJSON(tx);
   return JSON.parse(JSON.stringify(value, (_key, item: unknown) =>
@@ -87,6 +103,7 @@ function decode(value: unknown): Signed {
 function terms(req: PaymentRequirements, network: string) {
   if (req.scheme !== "exact" || req.network !== network || !Number.isSafeInteger(req.maxTimeoutSeconds) ||
       req.maxTimeoutSeconds < 1 || req.maxTimeoutSeconds > 86_400 || typeof req.asset !== "string") return fail("requirements");
+  if (Array.isArray(req.extra?.splits) && req.extra.splits.length) throw new PaymentError("unsupported_payment_splits");
   const asset = req.asset;
   if (asset !== "CCD") {
     try { if (TokenId.fromString(asset).value !== asset) return fail("asset"); } catch { return fail("asset"); }
@@ -111,7 +128,7 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
   if (maxEnergy < 1n || maxEnergy > 1_000_000n || minBalance < 0n || !Number.isSafeInteger(rate) || rate < 1 ||
       !Number.isSafeInteger(timeout) || timeout < 1 || !Number.isSafeInteger(interval) || interval < 1) return fail("configuration");
   const sponsor = options.sponsor, sponsorAddress = sponsor ? address(sponsor.address) : undefined;
-  const sponsorCount = count(sponsor?.numSignatures ?? 1);
+  const sponsorCount = count(sponsor?.numSignatures ?? options.sponsorSignatures ?? 1);
   const allowed = new Set(options.allowedAssets ?? ["CCD"]);
   const store = options.store ?? new MemorySettlementStore(), submitted: number[] = [];
   const now = () => Math.floor(Date.now() / 1000);
@@ -133,11 +150,8 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
       if (t.asset !== "CCD" || !AccountAddress.equals(p.toAddress, t.recipient) || p.amount.microCcdAmount !== t.amount) return fail("transfer");
     } else if (p.type === AccountTransactionType.TokenUpdate) {
       if (t.asset === "CCD" || p.tokenId.value !== t.asset) return fail("asset");
-      let operations: ReturnType<typeof decodeTokenOperations>;
-      try { operations = decodeTokenOperations(p.operations); } catch { return fail("operations"); }
-      const op = operations[0];
-      if (operations.length !== 1 || !op || !("transfer" in op) ||
-          !AccountAddress.equals(op.transfer.recipient.address, t.recipient) || op.transfer.amount.value !== t.amount) return fail("operations");
+      const op = tokenTransfer(p.operations);
+      if (!AccountAddress.equals(op.recipient.address, t.recipient) || op.amount.value !== t.amount) return fail("operations");
     } else return fail("transfer");
     const builder = p.type === AccountTransactionType.Transfer ? Transaction.transfer(p)
       : p.type === AccountTransactionType.TransferWithMemo ? Transaction.transfer(p)
@@ -164,9 +178,9 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
     } else {
       const token = await options.client.getTokenInfo(TokenId.fromString(t.asset), block);
       const balance = sender.accountTokens.find((item) => item.id.value === t.asset)?.state.balance;
-      const op = tx.payload.type === AccountTransactionType.TokenUpdate ? decodeTokenOperations(tx.payload.operations)[0] : undefined;
-      if (!balance || balance.value < t.amount || !op || !("transfer" in op) ||
-          op.transfer.amount.decimals !== token.state.decimals || balance.decimals !== token.state.decimals) return fail("balance");
+      const op = tx.payload.type === AccountTransactionType.TokenUpdate ? tokenTransfer(tx.payload.operations) : undefined;
+      if (!balance || balance.value < t.amount || !op ||
+          op.amount.decimals !== token.state.decimals || balance.decimals !== token.state.decimals) return fail("balance");
     }
     if (sponsorAddress) {
       const info = await options.client.getAccountInfo(sponsorAddress, block);
@@ -176,22 +190,35 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
     return undefined;
   }
 
-  function reference(value: string | undefined, checked: ReturnType<typeof inspect>): string {
-    try {
-      const ref = JSON.parse(value ?? "") as { hash?: unknown; commitment?: unknown };
-      if (typeof ref.hash !== "string" || !/^[0-9a-f]{64}$/.test(ref.hash) || ref.commitment !== checked.commitment) return fail("duplicate");
-      return ref.hash;
-    } catch (error) { if (error instanceof PaymentError) throw error; return fail("duplicate"); }
+  // A finalized block later than the expiry that still shows the nonce unused proves the transaction can never land.
+  async function neverLanded(checked: ReturnType<typeof inspect>, expiry: number): Promise<boolean> {
+    if (now() <= expiry || !options.client.getBlockInfo) return false;
+    const block = await snapshot(), info = await options.client.getBlockInfo(block);
+    if (Math.floor(info.blockSlotTime.getTime() / 1000) <= expiry) return false;
+    const h = checked.tx.header;
+    return (await options.client.getAccountInfo(h.sender, block)).accountNonce.value === h.nonce.value;
   }
 
-  async function confirm(hash: string, checked: ReturnType<typeof inspect>, token: string, resumed: boolean) {
+  // The hash of this payment's own submission, or undefined when the nonce is free for it.
+  async function reference(value: string | undefined, checked: ReturnType<typeof inspect>): Promise<string | undefined> {
+    if (value === undefined) return undefined;
+    let ref: { hash?: unknown; commitment?: unknown; expiry?: unknown };
+    try { ref = JSON.parse(value) as typeof ref; } catch { return fail("duplicate"); }
+    if (!isObject(ref) || typeof ref.hash !== "string" || !/^[0-9a-f]{64}$/.test(ref.hash)) return fail("duplicate");
+    if (ref.commitment === checked.commitment) return ref.hash;
+    if (!Number.isSafeInteger(ref.expiry) || !await neverLanded(checked, ref.expiry as number)) return fail("duplicate");
+    return undefined;
+  }
+
+  async function confirm(hash: string, checked: ReturnType<typeof inspect>) {
     const deadline = Date.now() + timeout;
-    let status: "success" | "failed" | "pending" = "pending";
+    let status: "success" | "failed" | "pending" | "expired" = "pending";
     for (;;) {
       try {
         await snapshot();
-        const response = await options.client.getBlockItemStatus(TransactionHash.fromJSON(hash));
-        if (response.status === TransactionStatusEnum.Finalized) {
+        const response = await options.client.getBlockItemStatus(TransactionHash.fromJSON(hash)).catch(() => undefined);
+        if (!response && await neverLanded(checked, Number(checked.expiry))) { status = "expired"; break; }
+        if (response?.status === TransactionStatusEnum.Finalized) {
           const summary = response.outcome.summary;
           if (!summary || summary.type !== TransactionSummaryType.AccountTransaction || summary.hash.toString() !== hash ||
               !AccountAddress.isAlias(summary.sender, checked.tx.header.sender) || !summary.sponsor ||
@@ -199,13 +226,13 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
           else if (checked.t.asset === "CCD") {
             const expected = checked.tx.payload.type === AccountTransactionType.Transfer ? TransactionKindString.Transfer : TransactionKindString.TransferWithMemo;
             status = summary.transactionType === expected && "transfer" in summary &&
-              AccountAddress.equals(summary.transfer.to, checked.t.recipient) && summary.transfer.amount.microCcdAmount === checked.t.amount ? "success" : "failed";
+              AccountAddress.isAlias(summary.transfer.to, checked.t.recipient) && summary.transfer.amount.microCcdAmount === checked.t.amount ? "success" : "failed";
           } else if (summary.transactionType === TransactionKindString.TokenUpdate) {
-            const events = summary.events.filter((event) => event?.tag === "tokenTransfer");
+            const events = summary.events.filter((event) => event?.tag === TransactionEventTag.TokenTransfer);
             const event = events[0];
-            status = events.length === 1 && event?.tag === "tokenTransfer" && event.tokenId.value === checked.t.asset &&
+            status = events.length === 1 && event?.tag === TransactionEventTag.TokenTransfer && event.tokenId.value === checked.t.asset &&
               event.amount.value === checked.t.amount && TokenHolder.instanceOf(event.from) && TokenHolder.instanceOf(event.to) &&
-              AccountAddress.isAlias(event.from.address, checked.tx.header.sender) && AccountAddress.equals(event.to.address, checked.t.recipient) ? "success" : "failed";
+              AccountAddress.isAlias(event.from.address, checked.tx.header.sender) && AccountAddress.isAlias(event.to.address, checked.t.recipient) ? "success" : "failed";
           } else status = "failed";
           break;
         }
@@ -213,42 +240,49 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
       if (Date.now() >= deadline) break;
       await new Promise<void>((resolve) => setTimeout(resolve, Math.min(interval, deadline - Date.now())));
     }
-    if (status === "pending") await store.markPending(checked.key, token, JSON.stringify({ hash, commitment: checked.commitment }));
-    else if (!resumed && !await store.resume(checked.key, now())) throw new PaymentError("duplicate_settlement");
+    if (status !== "pending") {
+      const token = await store.resume(checked.key, now());
+      if (!token) throw new PaymentError("duplicate_settlement");
+      if (status === "expired") await store.release(checked.key, token);
+    }
     return status === "success" ? { success: true, transaction: hash, network: options.network, payer: checked.payer }
       : { success: false, transaction: status === "pending" ? hash : "", network: options.network,
-        errorReason: status === "pending" ? "settlement_pending" : "invalid_exact_concordium_execution" };
+        errorReason: status === "pending" ? "settlement_pending" : "invalid_exact_concordium_" + (status === "expired" ? "expiry" : "execution") };
   }
 
   return {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization", "upfront"] } },
+    ...(sponsorAddress ? { signerAddresses: [sponsorAddress.toString()], supportedExtra: { default: { feePayer: sponsorAddress.toString() } } } : {}),
     async create(context) {
       if (context.version !== 2 || !options.sender) return fail("wallet_unavailable");
       const t = terms(context.requirements, options.network), sender = address(options.sender.address);
       if (AccountAddress.isAlias(sender, t.sponsor)) return fail("sponsor");
       const block = await snapshot(), nonce = await options.client.getNextAccountNonce(sender);
       if (!nonce.allFinal) return fail("nonce");
-      let builder;
-      if (t.asset === "CCD") builder = Transaction.transfer({ toAddress: t.recipient, amount: CcdAmount.fromMicroCcd(t.amount) });
-      else {
+      const lifetime = Math.min(context.requirements.maxTimeoutSeconds, 120);
+      const metadata = { sender, nonce: nonce.nonce,
+        expiry: TransactionExpiry.fromEpochSeconds(now() + lifetime - Math.min(5, Math.floor(lifetime / 10))) };
+      const signatures = count(options.sender.numSignatures ?? 1);
+      let unsigned: Transaction.Signable;
+      if (t.asset === "CCD") {
+        unsigned = Transaction.transfer({ toAddress: t.recipient, amount: CcdAmount.fromMicroCcd(t.amount) })
+          .addMetadata(metadata).addMultiSig(signatures).addSponsor(t.sponsor, sponsorCount).build();
+      } else {
         const token = await options.client.getTokenInfo(TokenId.fromString(t.asset), block);
-        builder = Transaction.tokenUpdate(createTokenUpdatePayload(token.id, { transfer: {
+        const payload = createTokenUpdatePayload(token.id, { transfer: {
           amount: TokenAmount.create(t.amount, token.state.decimals), recipient: CborAccountAddress.fromAccountAddress(t.recipient),
-        } }));
+        } });
+        unsigned = Transaction.tokenUpdate(payload).addMetadata(metadata).addMultiSig(signatures).addSponsor(t.sponsor, sponsorCount).build();
       }
-      const unsigned = builder.addMetadata({ sender, nonce: nonce.nonce,
-        expiry: TransactionExpiry.fromEpochSeconds(now() + Math.min(context.requirements.maxTimeoutSeconds, 120)) })
-        .addMultiSig(count(options.sender.numSignatures ?? 1)).addSponsor(t.sponsor, sponsorCount).build();
       if (unsigned.version !== 1) return fail("transaction");
       const signed = await Transaction.sign(unsigned, options.sender.signer);
       if (signatureCount(signed.version === 1 ? signed.signatures.sender : undefined) !== count(options.sender.numSignatures ?? 1)) return fail("signatures");
       return { payload: { signedTransaction: wire(signed) } };
     },
     async verify(context) {
-      const checked = inspect(context), existing = await store.reference(checked.key);
-      if (existing !== undefined) {
-        reference(existing, checked);
+      const checked = inspect(context), hash = await reference(await store.reference(checked.key), checked);
+      if (hash !== undefined) {
         if (!await store.isPending(checked.key, now())) throw new PaymentError("duplicate_settlement");
       } else await preflight(checked, context.requirements);
       return { isValid: true, payer: checked.payer };
@@ -256,11 +290,17 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
     async settle(context) {
       if (!sponsor || !sponsorAddress) return fail("sponsor_unavailable");
       const checked = inspect(context), existing = await store.reference(checked.key);
-      if (existing !== undefined) {
-        const hash = reference(existing, checked), token = await store.resume(checked.key, now());
-        if (!token) throw new PaymentError("duplicate_settlement");
-        return confirm(hash, checked, token, true);
+      const previous = await reference(existing, checked);
+      if (previous !== undefined) {
+        if (!await store.isPending(checked.key, now())) throw new PaymentError("duplicate_settlement");
+        return confirm(previous, checked);
       }
+      const dead = existing === undefined ? undefined : await store.resume(checked.key, now());
+      if (dead && await store.reference(checked.key) !== existing) {
+        await store.markPending(checked.key, dead);
+        throw new PaymentError("duplicate_settlement");
+      }
+      if (dead) await store.release(checked.key, dead);
       const token = await store.claim(checked.key, now(), now() + context.requirements.maxTimeoutSeconds + 86_400);
       if (!token) throw new PaymentError("duplicate_settlement");
       try {
@@ -273,13 +313,13 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
         if (signed.version !== 1 || signatureCount(signed.signatures.sponsor) !== sponsorCount ||
             !await Transaction.verifySignature(signed, signed.signatures.sponsor as AccountTransactionSignature, sponsorInfo)) return fail("sponsor_signature");
         const finalized = Transaction.finalize(signed), hash = Buffer.from(Transaction.getAccountTransactionHash(finalized)).toString("hex");
-        await store.markPending(checked.key, token, JSON.stringify({ hash, commitment: checked.commitment }));
+        await store.markPending(checked.key, token, JSON.stringify({ hash, commitment: checked.commitment, expiry: Number(checked.expiry) }));
         submitted.push(time);
         try {
           const actual = await options.client.sendTransaction(finalized);
           if (actual.toString() !== hash) throw new PaymentError("concordium_transaction_hash_mismatch");
         } catch { /* The node may have accepted the transaction. */ }
-        return await confirm(hash, checked, token, false);
+        return await confirm(hash, checked);
       } catch (error) {
         if (await store.reference(checked.key) === undefined) await store.release(checked.key, token);
         throw error;

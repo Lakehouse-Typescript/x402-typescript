@@ -149,7 +149,7 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
   }
   async function receipt(req: PaymentRequirements, p: PayRequest, result: Settlement): Promise<void> {
     const { amount, recipient } = terms(req), digest = requestDigest(p);
-    if (!result.success || result.network !== d.network || !equal(result.transaction, digest) ||
+    if (!result.success || typeof result.transaction !== "string" || result.network !== d.network || !equal(result.transaction, digest) ||
         (result.payer !== undefined && !equal(result.payer, p.payerState.account)) ||
         !isObject(result.extra) || (result.extra.requestDigest !== undefined && !equal(h32(result.extra.requestDigest), digest))) {
       return invalid("clearing_invalid_receipt");
@@ -161,10 +161,14 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
     return { isValid: true, payer: request.payerState.account };
   }
   async function settle(context: SettleContext): Promise<Settlement> {
-    const failure = (errorReason: string, transaction = ""): Settlement => ({ success: false, transaction, network: d.network, errorReason });
+    let payer: Address | undefined;
+    const failure = (errorReason: string, transaction = ""): Settlement =>
+      ({ success: false, transaction, network: d.network, errorReason, ...(payer ? { payer } : {}) });
     let p: PayRequest;
     try { p = await check(context.requirements, context.payment.payload); }
     catch { return failure("clearing_invalid_payload"); }
+    payer = p.payerState.account;
+    try { url(); } catch { return failure("clearing_operator_error"); }
     if (!options.store) return failure("clearing_store_unavailable");
     const digest = requestDigest(p), key = d.deploymentId + ":" + digest;
     let lease;
@@ -176,11 +180,15 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
     const deadline = Date.now() + timeout;
     const park = async () => { await finishClearing(options.store!, key, owner, "parked").catch(() => false); };
     while (Date.now() < deadline) {
-      let response: Response;
+      let response: Response, body: unknown;
       try {
         response = await fetcher(url() + "/v1/payments", { method: "POST", redirect: "error",
           headers: { "content-type": "application/json", "idempotency-key": idempotency },
           body: JSON.stringify(p), signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+        body = await readResponse(response).catch((error: unknown) => {
+          if (response.ok && !(error instanceof PaymentError)) throw error;
+          return undefined;
+        });
       } catch {
         if (Date.now() + 100 >= deadline) break;
         await new Promise((resolve) => setTimeout(resolve, 100));
@@ -191,7 +199,6 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
           if (response.headers.get("idempotent-replayed") === "true" && response.headers.get("idempotency-key") !== idempotency) {
             await park(); return failure("duplicate_settlement");
           }
-          const body = await readResponse(response);
           if (!isObject(body) || !equal(h32(body.requestDigest), digest) || !isObject(body.ack) || !Array.isArray(body.receipts)) {
             throw new Error("receipt");
           }
@@ -210,19 +217,21 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
           const result: Settlement = { success: true, transaction: digest, network: d.network, payer: p.payerState.account,
             extra: { requestDigest: digest, receipt: parsed } };
           await receipt(context.requirements, p, result);
-          if (!await finishClearing(options.store, key, owner, "settled")) return failure("settlement_pending", digest);
-          return result;
+          const marked = await finishClearing(options.store, key, owner, "settled").catch(() => undefined);
+          if (marked) return result;
+          const settled = marked === false && await options.store.update(key, (record) =>
+            ({ ...(record ? { record } : {}), result: record?.status === "settled" })).catch(() => false);
+          return settled ? failure("duplicate_settlement") : failure("settlement_pending", digest);
         } catch { await park(); return failure("clearing_invalid_receipt"); }
       }
       const refusal = response.headers.get("x-micropayments-refusal") === "true";
-      let body: unknown;
-      try { body = await readResponse(response); } catch { body = undefined; }
       const code = isObject(body) && isObject(body.error) ? body.error.code : undefined;
       const transient = (!refusal && [502, 503, 504].includes(response.status)) ||
         (refusal && ["invalid_body", "busy", "storage_unavailable", "epoch_limit_reached"].includes(String(code)));
       if (transient) {
-        const retry = Number(response.headers.get("retry-after") ?? "0.1") * 1000;
-        const delay = Number.isFinite(retry) ? Math.max(50, Math.min(retry, 1000)) : 100;
+        const after = response.headers.get("retry-after") ?? "0.1", seconds = Number(after);
+        const retry = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(after) - Date.now();
+        const delay = Number.isFinite(retry) ? Math.max(50, retry) : 100;
         if (Date.now() + delay >= deadline) break;
         await new Promise((resolve) => setTimeout(resolve, delay));
         continue;
@@ -243,7 +252,7 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
   let last: { state: State; entries: Entry[] } | undefined;
   let pending: { request: PayRequest; entries: Entry[]; terms: PaymentRequirements } | undefined;
   let busy = false;
-  async function prepare(req: PaymentRequirements): Promise<Prepared> {
+  async function prepare(req: PaymentRequirements, unresolved?: PayRequest): Promise<Prepared> {
     if (!options.signer) return invalid("payment_wallet_unavailable");
     const { amount, recipient } = terms(req), payer = addr(options.signer.address);
     if (equal(payer, recipient) || equal(payer, d.feeAccount) || equal(payer, zeroAddress)) return invalid();
@@ -266,21 +275,23 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
     if (last) {
       const epoch = u64(current.epoch), old = u64(last.state.epoch);
       if (epoch < old || (epoch === old && (!equal(current.previous, last.state.previous) || !dominates(priorEntries, last.entries))) ||
-          (epoch === old + 1n && !equal(current.previous, last.state.payments))) return invalid("clearing_state_mismatch");
+          (epoch === old + 1n && !equal(current.previous, last.state.payments) && !(unresolved?.payerState.epoch === last.state.epoch &&
+            equal(current.previous, unresolved.payerState.payments)))) return invalid("clearing_state_mismatch");
     }
     const credits: Credit[] = [{ recipient, amount: amount.toString() }];
     if (body.fee !== null && body.fee !== undefined) {
       if (!isObject(body.fee) || !equal(addr(body.fee.account), d.feeAccount)) return invalid();
       const fee = u64(body.fee.amount);
-      if (!fee || fee > maxFee) return invalid("clearing_fee_limit");
+      if (!fee || (!unresolved && fee > maxFee)) return invalid("clearing_fee_limit");
       credits.push({ recipient: d.feeAccount, amount: fee.toString() });
     }
     credits.sort((a, b) => a.recipient.toLowerCase() < b.recipient.toLowerCase() ? -1 : 1);
     if (!Array.isArray(body.credits) || canonical(body.credits.map((c: unknown) => {
-      const v = fields(c, ["recipient", "amount"]); return { recipient: addr(v.recipient), amount: String(v.amount) };
+      const v = fields(c, ["recipient", "amount"]); return { recipient: addr(v.recipient), amount: v.amount };
     })) !== canonical(credits)) return invalid();
     const total = credits.reduce((n, c) => n + u64(c.amount), 0n);
-    if (total >= 1n << 64n || (maxSpend !== undefined && total > maxSpend) || u64(body.spendable) < total) return invalid("clearing_spend_limit");
+    const spendable = u64(body.spendable);
+    if (total >= 1n << 64n || (!unresolved && ((maxSpend !== undefined && total > maxSpend) || spendable < total))) return invalid("clearing_spend_limit");
     const expectedEntries = addCredits(priorEntries, credits);
     if (canonical(nextEntries) !== canonical(expectedEntries) || !equal(current.payments, merkleRoot(nextEntries)) ||
         !sameState(fallback, { epoch: (u64(current.epoch) + 1n).toString(), account: payer, payments: creditsRoot(credits), previous: latest })) return invalid();
@@ -317,7 +328,7 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
     if (!pending) return "idle";
     busy = true;
     try {
-      const p = pending, prep = await prepare(p.terms), epoch = u64(prep.state.epoch), original = u64(p.request.payerState.epoch);
+      const p = pending, prep = await prepare(p.terms, p.request), epoch = u64(prep.state.epoch), original = u64(p.request.payerState.epoch);
       if (epoch > original + 1n) { pending = undefined; last = undefined; return "unresolved"; }
       if (epoch === original && equal(merkleRoot(prep.previousEntries), p.request.payerState.payments)) {
         last = { state: p.request.payerState, entries: p.entries }; pending = undefined; return "settled";
@@ -342,7 +353,7 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
     supportedExtra: { default: { operator: d.operator, feeAccount: d.feeAccount } },
     ...(options.signer ? { create } : {}), verify, settle, acceptSettlement,
     async validateSettlement(context, result) {
-      const p = await check(context.requirements, context.payment.payload);
-      await receipt(context.requirements, p, result);
+      try { await receipt(context.requirements, await check(context.requirements, context.payment.payload), result); }
+      catch { return invalid("clearing_invalid_receipt"); }
     } };
 }

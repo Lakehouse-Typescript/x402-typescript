@@ -37,7 +37,7 @@ export function u64(value: unknown): bigint {
   return n <= max64 ? n : invalid();
 }
 export function addr(value: unknown): Address {
-  if (typeof value !== "string" || !isAddress(value, { strict: true })) return invalid();
+  if (typeof value !== "string" || (!isAddress(value, { strict: true }) && !/^0x[0-9A-F]{40}$/.test(value))) return invalid();
   return getAddress(value);
 }
 export function h32(value: unknown): Hex {
@@ -136,9 +136,9 @@ export function deployment(value: unknown, network: Network): Deployment {
   if (!match || value.chainId !== match[1]) return invalid("clearing_operator_error");
   const result: Deployment = { network, chainId: match[1]!, settlement: addr(value.settlement), salt: h32(value.salt),
     asset: addr(value.asset), operator: addr(value.operator), feeAccount: addr(value.feeAccount), deploymentId: h32(value.deploymentId),
-    ...(value.genesisEpoch === undefined ? {} : { genesisEpoch: String(value.genesisEpoch) }) };
+    ...(value.genesisEpoch === undefined ? {} : { genesisEpoch: value.genesisEpoch as string }) };
   if ([result.settlement, result.asset, result.operator, result.feeAccount].some((a) => BigInt(a) === 0n) ||
-      BigInt(result.salt) === 0n || (result.genesisEpoch !== undefined && !u64(result.genesisEpoch)) ||
+      BigInt(result.salt) === 0n || (result.genesisEpoch !== undefined && (typeof result.genesisEpoch !== "string" || !u64(result.genesisEpoch))) ||
       !equal(hash(Buffer.concat([be(u64(result.chainId), 8), raw(result.settlement), raw(result.salt)])), result.deploymentId)) {
     return invalid("clearing_operator_error");
   }
@@ -196,7 +196,7 @@ export async function verifyReceipt(d: Deployment, req: PayRequest, recipient: A
     const o = fields(r.opening, ["position", "leafCount", "siblings"]);
     const decoded = decodeEntryReceipt(r.entryReceipt);
     const opening: Opening = { position: o.position as number, leafCount: o.leafCount as number, siblings: (o.siblings as unknown[]).map(h32) };
-    const entry = { recipient: addr(r.recipient), cumulative: String(r.cumulative) };
+    const entry = { recipient: addr(r.recipient), cumulative: r.cumulative as string };
     if (!equal(entry.recipient, recipient) || u64(entry.cumulative) < u64(amount) ||
         !equal(decoded.entry.recipient, entry.recipient) || decoded.entry.cumulative !== entry.cumulative ||
         JSON.stringify(decoded.opening) !== JSON.stringify(opening) ||

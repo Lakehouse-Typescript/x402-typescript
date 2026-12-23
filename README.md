@@ -1,6 +1,6 @@
 # x402-typescript
 
-An independent TypeScript implementation of the x402 payment protocol, organized as scoped workspace packages. It includes client, resource server, facilitator, transport, extension, and chain integrations.
+An independent TypeScript implementation of the x402 payment protocol. The workspace provides payment clients, resource servers, facilitators, transport adapters, extensions, and network integrations under the `@x402-typescript` scope.
 
 ## Getting started
 
@@ -13,46 +13,107 @@ npm run check
 npm run verify:exports
 ```
 
-The build produces ESM, CommonJS, and TypeScript declarations for each package. The check command builds the workspace and runs the local test suite.
+The build produces ESM, CommonJS, and TypeScript declarations for each package. It compiles only what changed. Pass package names to build a part of the workspace, for example `npm run build -- http`. `npm run check` builds the workspace and runs the local suite.
+
+## Charge for an endpoint
+
+This server asks for 0.001 USDC on Base Sepolia before it answers. The facilitator checks and submits the payment, so the server needs no keys.
+
+```ts
+import { createServer } from "node:http";
+import { ResourceServer } from "@x402-typescript/core";
+import { evmMechanism } from "@x402-typescript/evm";
+import { HttpFacilitator, nodeRoute, paymentHandler } from "@x402-typescript/http";
+
+const network = "eip155:84532";
+const facilitator = new HttpFacilitator("https://x402.org/facilitator");
+const payments = new ResourceServer(facilitator).register(evmMechanism({ network }));
+
+const handler = paymentHandler(payments, (request) => ({
+  x402Version: 2,
+  resource: { url: request.url, description: "Weather report", mimeType: "application/json" },
+  accepts: [{
+    scheme: "exact",
+    network,
+    amount: "1000", // atomic units
+    asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    payTo: "0xYourAddress",
+    maxTimeoutSeconds: 60,
+    extra: { name: "USDC", version: "2" },
+  }],
+}), () => Response.json({ weather: "sunny" }));
+
+createServer(nodeRoute(handler, "http://127.0.0.1:3000")).listen(3000);
+```
+
+Return `undefined` from the route function to serve a request for free. The handler runs after the payment is verified. The payment settles only when the handler answers with a status below 400.
+
+## Pay for a request
+
+`wrapFetch` answers a payment challenge and repeats the request. The policy decides what the client may spend, and a payment outside the limits is never signed.
+
+```ts
+import { PaymentClient, spendLimits } from "@x402-typescript/core";
+import { evmMechanism, viemSigner } from "@x402-typescript/evm";
+import { wrapFetch } from "@x402-typescript/http";
+import { privateKeyToAccount } from "viem/accounts";
+
+const network = "eip155:84532";
+const account = privateKeyToAccount(process.env.CLIENT_KEY as `0x${string}`);
+const client = new PaymentClient({
+  policy: spendLimits([{ network, asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", maximum: "1000" }]),
+}).register(evmMechanism({ network, signer: viemSigner(account) }));
+
+const fetchPaid = wrapFetch(client, {
+  onSettlement: (settlement) => console.log("Paid in", settlement.transaction),
+});
+const response = await fetchPaid("http://127.0.0.1:3000/weather");
+console.log(await response.json());
+```
+
+The spend limit applies to each payment. Use a policy function to enforce a budget over time.
 
 ## Packages
 
 | Package | Purpose |
 | --- | --- |
-| `@x402-typescript/core` | Protocol types, validation, payment lifecycle, client, facilitator, and resource server |
-| `@x402-typescript/http` | Fetch, Node, Express, Fastify, Hono, and Next.js adapters |
-| `@x402-typescript/mcp` | MCP tool payment transport |
-| `@x402-typescript/a2a` | A2A payment transport |
-| `@x402-typescript/extensions` | Discovery, payment identifiers, authentication hints, signatures, and receipts |
-| `@x402-typescript/evm` | EVM exact and upto payments, transaction proofs, and gas sponsorship |
-| `@x402-typescript/xrpl` | XRP Ledger exact and upto payments |
-| `@x402-typescript/stellar` | Stellar Soroban exact payments |
-| `@x402-typescript/sui` | Sui exact payments and sponsored transactions |
-| `@x402-typescript/aptos` | Aptos fungible-asset payments and fee sponsorship |
-| `@x402-typescript/keeta` | Keeta signed blocks and sponsored network fees |
-| `@x402-typescript/casper` | Casper CEP-3009 and Permit2 payments |
-| `@x402-typescript/solana` | Solana exact payments |
-| `@x402-typescript/solana-channels` | Solana upto and batch settlement channels, including recovery |
-| `@x402-typescript/auth-capture-evm` | EVM authorization and capture |
-| `@x402-typescript/batch-evm` | EVM batch settlement |
-| `@x402-typescript/clearing` | Base clearing |
-| `@x402-typescript/storage` | Durable local replay protection, settlement state, and submission locks |
+| `core` | Protocol types, validation, client, resource server, facilitator, and transaction proofs |
+| `http` | Fetch, Node, Express, Fastify, Hono, and Next.js adapters |
+| `mcp`, `a2a` | MCP and A2A payment transports |
+| `extensions` | Discovery, identifiers, authentication hints, signed offers and receipts, and HTTP signatures |
+| `storage` | File-backed settlement, proof, and submission coordination |
+| `evm` | EIP-3009, Permit2, ERC-7710, transaction proofs, and gas sponsorship |
+| `auth-capture-evm` | Authorization, capture, void, refund, and traced custom operators |
+| `batch-evm` | EVM batch channels and vouchers |
+| `clearing` | Base clearing, signed states, and receipts |
+| `solana` | SPL Token and Token-2022 exact payments, plus deposit instruments |
+| `solana-channels` | Solana upto and batch channels, metering, and recovery |
+| `stellar` | Sponsored Soroban transfers and classic deposit instruments |
+| `xrpl` | XRP and issued-currency payments and XRP channels |
+| `sui`, `aptos`, `keeta`, `casper` | Network-specific exact payments, sponsorship, and supported upto flows |
+| `algorand`, `atto`, `concordium`, `hedera` | Exact payments and network-specific signing or sponsorship |
+| `near`, `near-intents` | NEAR delegated payments and cross-network exact-output delivery |
+| `lnbtc` | Lightning BOLT11 invoices and payment preimages |
+| `cardano` | Native transfers, script payments, and Masumi payments |
+| `canton` | Canton transfer-factory payments and signed ledger submissions |
+| `starknet`, `ton`, `tron` | Network-specific exact payments |
+| `cloudflare` | Credit-backed batch payments with signed HTTP requests |
 
-## Try the EVM HTTP example
+Install the packages needed for a deployment, for example `@x402-typescript/core`, `@x402-typescript/http`, and `@x402-typescript/evm`.
 
-The [example](examples/evm) runs a paid endpoint and a client against an EVM test network. Configure the variables listed in [the example guide](examples/evm/README.md), then start the server and client in separate terminals.
+## Run your own facilitator
+
+The [EVM example](examples/evm/README.md) runs a paid endpoint, a facilitator in the same process, and a client on a test network. Configure its environment variables, then run these commands in separate terminals.
 
 ```sh
 node examples/evm/server.mjs
 node examples/evm/client.mjs
 ```
 
-## Protocol coverage
+## Protocol and operations
 
-The implementation follows the [pinned protocol specifications](https://github.com/x402-foundation/x402/tree/e710b4a4a2f586a35bc695bbe7434f4fb3415117/specs). See [coverage](docs/coverage.md) for supported bindings and remaining work. See [operations](docs/operations.md) for deployment and storage considerations.
+The implementation follows the [pinned x402 specifications](https://github.com/x402-foundation/x402/tree/8d9eac76ccbb50105f4a3b0b13fd41b728c5a493/specs). The [coverage guide](docs/coverage.md) maps schemes to packages. The [operations guide](docs/operations.md) covers network configuration, persistence, and recovery.
 
-## Development
-
-Each package lives in `packages/`. The workspace build follows internal dependencies and generates both module formats. Tests live in `test/` and use deterministic fixtures and simulated network transports. Network-funded verification can be performed separately using the deployment guidance.
+Tests use deterministic fixtures and simulated network transports. Production acceptance also needs funded accounts, deployed contracts where applicable, and trusted network endpoints.
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

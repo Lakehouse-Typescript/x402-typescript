@@ -1,48 +1,47 @@
 # Protocol coverage
 
-The reference is the [x402 specification at commit e710b4a](https://github.com/x402-foundation/x402/tree/e710b4a4a2f586a35bc695bbe7434f4fb3415117/specs). This inventory describes the current workspace.
+The reference is the [x402 specification at commit 8d9eac7](https://github.com/x402-foundation/x402/tree/8d9eac76ccbb50105f4a3b0b13fd41b728c5a493/specs). Package names below use the `@x402-typescript/` scope.
 
-## Core and transports
+## Protocol and transports
 
-| Area | Coverage |
+| Area | Packages and behavior |
 | --- | --- |
-| Protocol | Version 2 messages, version 1 compatibility, validation, capability discovery, verification, settlement, and configurable payment flows |
-| HTTP | Fetch and Node adapters, Express, Fastify, Hono, Next.js, request binding, and facilitator endpoints |
-| MCP and A2A | Payment transport adapters and message binding |
-| Extensions | Bazaar, builder codes, payment identifiers, authentication hints, sign-in with X, offer and receipt, HTTP message signatures, and EVM gas sponsorship |
-| Storage | Local file-backed replay protection and channel stores, with interfaces for shared deployments |
+| Protocol | `core` handles v2 messages, v1 conversion, payment selection, verification, settlement, and configurable flows. |
+| HTTP | `http` provides Fetch and Node handlers, framework adapters, facilitator endpoints, request binding, and the extension response sidechannel. Facilitator endpoints accept v1 and v2 messages and list both. |
+| MCP and A2A | `mcp` and `a2a` carry payment messages across their respective transports. |
+| Extensions | `extensions` includes discovery, builder codes, payment identifiers, authentication hints, sign-in with X, offers and receipts, HTTP signatures, and EVM gas sponsorship. |
+| Persistence | `storage` and network packages provide file-backed replay protection, settlement records, and submission locks that recover when a process dies. |
 
 ## Schemes
 
-| Scheme | Binding | Status |
+| Scheme | Package | Coverage |
 | --- | --- | --- |
-| Exact | EVM | EIP-3009, Permit2, delegated execution, and transaction proofs |
-| Exact | XRPL | XRP and issued currencies, sequence and ticket payments |
-| Exact | Stellar | Sponsored Soroban token transfers |
-| Exact | Sui | Coin transfers, sponsorship, validity windows, and settlement reconciliation |
-| Exact | Aptos | Fungible-asset transfers, fee sponsorship, and settlement reconciliation |
-| Exact | Keeta | Signed blocks, delegated permissions, sponsored fees, and settlement reconciliation |
-| Exact | Casper | CEP-3009 authorizations, state checks, and signed relayer transactions |
-| Exact | Solana | Versioned transactions, SPL Token, Token-2022, and supported splits |
-| Upto | XRPL | XRP payment channels and destination-signed settlement |
-| Upto | Casper | Permit2 witness authorizations, partial and zero settlement, and reconciliation |
-| Upto | EVM | EIP-3009 and Permit2 |
-| Upto | Solana | Escrow channels and recovery |
-| Batch settlement | EVM | Client and facilitator voucher flows |
-| Batch settlement | Solana | Channel opening, metering, redemption, closure, and recovery |
-| Auth capture | EVM | Standard delegated authorization, capture, void, and refund |
-| Clearing | Base | Signed states, receipts, roots, and reconciliation |
+| Exact | `evm` | EIP-3009, Permit2, ERC-7710, and transaction proofs |
+| Exact | `solana` | SPL Token, Token-2022 mints without a transfer fee, sponsored fees, splits, and memos. Version 0 transactions only |
+| Exact | `stellar` | Sponsored Soroban transfers and classic payment instruments |
+| Exact | `xrpl`, `sui`, `aptos`, `keeta`, `casper` | Network-specific transfers and supported sponsorship or authorization flows |
+| Exact | `algorand`, `atto`, `concordium`, `hedera` | Native or token transfers and network-specific authorization |
+| Exact | `near`, `near-intents` | Delegated NEAR transfers and quoted exact-output delivery |
+| Exact | `lnbtc` | BOLT11 invoices, request binding, and preimage verification |
+| Exact | `cardano` | Native transfers, script payments, and Masumi escrow |
+| Exact | `canton` | Transfer-factory validation, prepared transaction hashing, and ledger submission |
+| Exact | `starknet`, `ton`, `tron` | Network-specific token payment flows |
+| Upto | `evm`, `xrpl`, `casper`, `solana-channels` | Partial settlement, zero settlement, or channel recovery as defined by each binding |
+| Batch settlement | `batch-evm`, `solana-channels` | Channel creation, voucher verification, redemption, refunds, and recovery. Claims are submitted by the application |
+| Batch settlement | `cloudflare` | Credit-backed requests with signed HTTP evidence |
+| Auth capture | `auth-capture-evm` | Delegated and admitted custom operators, both escrow deployments, and lifecycle handling |
+| Clearing | `clearing` | Base states, signed receipts, roots, and reconciliation |
 
-## Additional bindings
+## Transaction proofs
 
-The following specification bindings remain to be implemented.
+EVM supports signature and allocated-instrument modes. Solana and Stellar expose instrument adapters for allocated deposits, including native memos where configured. NEAR Intents binds its quoted deposit to the resource and destination terms using an expiring credential. The core proof interface also supports commitment carriers on networks that define one.
 
-- Exact on Algorand, Atto, Canton, Cardano, Concordium, Hedera, Lightning BTC, NEAR, NEAR Intents, Starknet, TON, and TRON
-- Cloudflare batch settlement
-- Additional EVM auth-capture policy and custom contract configurations
+## Operator configuration
+
+EVM custom operators require an explicit allowlist and outcome evidence from a tracing RPC. The reserved future `policy` operator type is rejected until its contract interface is standardized. The EVM binding supports top-level native transfers and advertises this capability in discovery.
 
 ## Runtime scope
 
-The workspace targets Node.js 22.12 and newer. Core protocol and Fetch APIs can also be bundled for compatible browser and edge runtimes. Filesystem stores and Node cryptography require a Node-compatible runtime. Chain SDK support depends on the chosen runtime.
+Node.js 22.12 and newer is the supported runtime. Core and Fetch APIs can be bundled for compatible browser and edge environments. Filesystem stores and Node cryptography require a Node-compatible runtime. Network SDKs have their own runtime requirements.
 
-Local tests exercise protocol behavior using fixtures and simulated transports. Live network acceptance requires funded accounts, the relevant deployed contracts, and a trusted RPC endpoint.
+Local tests exercise deterministic fixtures and simulated network transports. Live acceptance requires funded accounts, the relevant deployed contracts, and trusted RPC endpoints.

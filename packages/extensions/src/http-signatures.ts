@@ -13,6 +13,17 @@ export interface SignatureTrust {
   resolve(keyId: string): Promise<{ key: KeyObject; algorithm: SignatureAlgorithm } | undefined>;
   components: SignatureComponent[];
   tag?: string; maxAgeSeconds?: number; skewSeconds?: number; nonces?: ProofStore; label?: string;
+  allowImplicitAlgorithm?: boolean;
+}
+
+export interface HttpSignature {
+  label: string;
+  components: SignatureComponent[];
+  /** The covered components and parameters in canonical form. The label is not signed, and neither is the original spacing. */
+  params: string;
+  values: Readonly<Record<string, string | number>>;
+  /** The signature in base64. */
+  signature: string;
 }
 
 function fail(): never { throw new PaymentError("invalid_http_message_signature"); }
@@ -42,7 +53,7 @@ function valueFor(part: SignatureComponent, message: Request | Response, request
   }
   const value = subject.headers.get(part.name);
   if (value === null || /[\r\n]/.test(value)) return fail();
-  return value.trim().replace(/[\t ]+/g, " ");
+  return value.trim();
 }
 
 function base(parts: SignatureComponent[], params: string, message: Request | Response, request?: Request): Buffer {
@@ -84,50 +95,86 @@ export function signHttpMessage(message: Request | Response, options: SignatureO
   return headers;
 }
 
-function parseInput(input: string): { parts: SignatureComponent[]; params: string; values: Record<string, string | number> } {
-  const match = /^\((.*)\)((?:;.*)?)$/.exec(input);
-  if (!match) return fail();
-  const parts: SignatureComponent[] = [];
-  let rest = match[1]!;
-  while (rest) {
-    const item = /^"([@a-z0-9!#$%&'*+.^_`|~-]+)"(;req)?(?: |$)/.exec(rest);
-    if (!item) return fail();
-    parts.push({ name: item[1]!, ...(item[2] ? { request: true } : {}) });
+/** Splits a structured dictionary header into its members. Commas inside quoted strings do not separate members. */
+function members(header: string): Map<string, string> {
+  const result = new Map<string, string>();
+  let start = 0, inString = false;
+  for (let i = 0; i <= header.length; i++) {
+    const end = i === header.length;
+    if (inString && header[i] === "\\") { i++; continue; }
+    if (header[i] === '"') inString = !inString;
+    if (!end && (header[i] !== "," || inString)) continue;
+    const member = header.slice(start, i).trim(), label = /^([a-z*][a-z0-9_.*-]*)=/.exec(member)?.[1];
+    if (!label || result.has(label)) return fail();
+    result.set(label, member.slice(label.length + 1));
+    start = i + 1;
+  }
+  return inString ? fail() : result;
+}
+
+/** Reads one signature's covered components and parameters. The returned `params` are canonical, as RFC 9421 signs them. */
+function parseInput(input: string): Pick<HttpSignature, "components" | "params" | "values"> {
+  const components: SignatureComponent[] = [];
+  if (!input.startsWith("(")) return fail();
+  let rest = input.slice(1);
+  for (let end = /^ *\)/.exec(rest); ; end = /^ *\)/.exec(rest)) {
+    if (end) { rest = rest.slice(end[0].length); break; }
+    const item = /^ *"([@a-z0-9!#$%&'*+.^_`|~-]+)"((?: *; *req)?)(?=[ )])/.exec(rest);
+    if (!item || components.length === 64) return fail();
+    components.push({ name: item[1]!, ...(item[2] ? { request: true } : {}) });
     rest = rest.slice(item[0].length);
   }
   const values: Record<string, string | number> = Object.create(null) as Record<string, string | number>;
-  rest = match[2]!;
   while (rest) {
-    const param = /^;([a-z][a-z0-9_-]*)=(?:"((?:[^"\\]|\\["\\])*)"|([0-9]+))/.exec(rest);
+    const param = /^ *; *([a-z][a-z0-9_-]*)=(?:"((?:[^"\\]|\\["\\])*)"|([0-9]{1,15})(?![0-9.]))/.exec(rest);
     if (!param || Object.hasOwn(values, param[1]!) || !["created", "expires", "keyid", "alg", "nonce", "tag"].includes(param[1]!)) return fail();
-    const value = param[2] === undefined ? Number(param[3]) : param[2].replace(/\\(["\\])/g, "$1");
-    if (typeof value === "number" && !Number.isSafeInteger(value)) return fail();
-    values[param[1]!] = value;
+    values[param[1]!] = param[2] === undefined ? Number(param[3]) : param[2].replace(/\\(["\\])/g, "$1");
     rest = rest.slice(param[0].length);
   }
-  return { parts, params: input, values };
+  const params = `(${components.map(component).join(" ")})` +
+    Object.entries(values).map(([name, value]) => `;${name}=${typeof value === "number" ? value : quoted(value)}`).join("");
+  return { components, params, values };
+}
+
+function signatureValue(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : /^:([A-Za-z0-9+/]+={0,2}):$/.exec(value)?.[1];
+}
+
+/** Lists the signatures a message carries, without verifying them. Signatures that are malformed or use unsupported features are left out. */
+export function readHttpSignatures(headers: Headers): HttpSignature[] {
+  const input = headers.get("signature-input"), signature = headers.get("signature");
+  if (input === null || signature === null) return [];
+  let declared: Map<string, string>, signatures: Map<string, string>;
+  try { declared = members(input); signatures = members(signature); }
+  catch { return []; }
+  return [...declared].flatMap(([label, value]) => {
+    const raw = signatureValue(signatures.get(label));
+    if (raw === undefined) return [];
+    try { return [{ label, ...parseInput(value), signature: raw }]; }
+    catch { return []; }
+  });
 }
 
 export async function verifyHttpMessage(message: Request | Response, trust: SignatureTrust, request?: Request): Promise<boolean> {
   const label = labelName(trust.label ?? "sig1");
-  const input = message.headers.get("signature-input"), signature = message.headers.get("signature");
-  if (!input?.startsWith(label + "=") || !signature?.startsWith(label + "=:") || !signature.endsWith(":")) return false;
-  const parsed = parseInput(input.slice(label.length + 1));
-  const { values, parts, params } = parsed;
-  if (typeof values.keyid !== "string" || typeof values.alg !== "string" || typeof values.created !== "number" ||
+  const found = readHttpSignatures(message.headers).find((item) => item.label === label);
+  if (!found) return false;
+  const { components: parts, params, values, signature: raw } = found;
+  if (typeof values.keyid !== "string" || (typeof values.alg !== "string" && !(trust.allowImplicitAlgorithm && values.alg === undefined)) || typeof values.created !== "number" ||
       (trust.tag !== undefined && values.tag !== trust.tag) ||
       !trust.components.every((required) => parts.some((part) => component(part) === component(required)))) return false;
   const now = Math.floor(Date.now() / 1000), skew = trust.skewSeconds ?? 30;
   if (values.created > now + skew || now - values.created > (trust.maxAgeSeconds ?? 300) + skew ||
       (values.expires !== undefined && (typeof values.expires !== "number" || values.expires < now - skew || values.expires < values.created))) return false;
   const resolved = await trust.resolve(values.keyid);
-  if (!resolved || resolved.algorithm !== values.alg) return false;
-  const raw = signature.slice(label.length + 2, -1);
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return false;
+  if (!resolved || (values.alg !== undefined && resolved.algorithm !== values.alg)) return false;
   const bytes = Buffer.from(raw, "base64");
   if (bytes.toString("base64") !== raw) return false;
   const { digest, options } = algorithm(resolved.algorithm, resolved.key);
-  if (!verify(digest, base(parts, params, message, request), options as never, bytes)) return false;
+  let signed: Buffer;
+  // The signer chose the covered components, so one that the message lacks makes the signature invalid.
+  try { signed = base(parts, params, message, request); } catch { return false; }
+  if (!verify(digest, signed, options as never, bytes)) return false;
   if (parts.some((part) => part.name === "content-digest")) {
     const subject = parts.find((part) => part.name === "content-digest")?.request ? request : message;
     if (!subject || subject.headers.get("content-digest") !== await contentDigest(subject)) return false;

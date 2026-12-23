@@ -41,6 +41,9 @@ export interface NearIntentsOptions {
 
 function fail(code: string): never { throw new PaymentError(code); }
 function invalid(): never { return fail("invalid_exact_near_intents_quote_request"); }
+function unavailable(cause: unknown): never {
+  throw new PaymentError("invalid_exact_near_intents_quote_unavailable", undefined, { cause });
+}
 function text(value: unknown, max = 512): string {
   if (typeof value !== "string" || !value || value.length > max) return invalid();
   return value;
@@ -102,6 +105,7 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
   function check(req: PaymentRequirements) {
     if (!isNearIntents(req) || req.network !== network.network || !Number.isSafeInteger(req.maxTimeoutSeconds) ||
         req.maxTimeoutSeconds < 1 || req.maxTimeoutSeconds > maxWindow) return invalid();
+    if (Array.isArray(req.extra?.splits) && req.extra.splits.length) return fail("unsupported_payment_splits");
     const dest = destination(req);
     const request = req.extra!;
     const fields = [request.requestHash, request.requestBindingProfile, request.requestBindingParams];
@@ -143,20 +147,20 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
     return expiry;
   }
 
-  async function assetId(which: Network, asset: string, address: string, supported: readonly string[]) {
+  function assetId(which: Network, asset: string, address: string, supported?: readonly string[]) {
     const bindings = facilitator!.assets.filter((item) => item.network === which &&
       (item.canonicalAsset ? item.canonicalAsset(item.asset) === item.canonicalAsset(asset) : item.asset === asset));
-    if (bindings.length !== 1 || !supported.includes(bindings[0]!.oneClickId)) return invalid();
+    if (bindings.length !== 1 || supported?.includes(bindings[0]!.oneClickId) === false) return invalid();
     return { id: bindings[0]!.oneClickId, address: bindings[0]!.canonicalAddress(address) };
   }
 
-  async function mapped(req: PaymentRequirements) {
-    const dest = check(req), supported = await facilitator!.api.tokens();
-    const target = await assetId(dest.network, dest.asset, dest.recipient, supported);
+  function mapped(req: PaymentRequirements, supported?: readonly string[]) {
+    const dest = check(req);
+    const target = assetId(dest.network, dest.asset, dest.recipient, supported);
     const originBinding = facilitator!.assets.filter((item) => item.network === req.network &&
       (item.canonicalAsset ? item.canonicalAsset(item.asset) === item.canonicalAsset(req.asset) :
         network.canonicalAsset(item.asset) === network.canonicalAsset(req.asset)));
-    if (originBinding.length !== 1 || !supported.includes(originBinding[0]!.oneClickId)) return invalid();
+    if (originBinding.length !== 1 || supported?.includes(originBinding[0]!.oneClickId) === false) return invalid();
     return { dest, originId: originBinding[0]!.oneClickId, targetId: target.id, recipient: target.address };
   }
 
@@ -183,11 +187,13 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
   async function quote(context: SettleContext, resource: string) {
     if (!facilitator || context.payment.accepted.payTo !== "x402:unresolved" ||
         !matchesNearIntents(context.payment, context.requirements)) return invalid();
-    const refund = network.canonicalAddress(text(context.payment.payload.refundTo));
+    check(context.requirements);
+    let refund: string;
+    try { refund = network.canonicalAddress(text(context.payment.payload.refundTo)); } catch { return invalid(); }
     const requested = context.payment.payload.slippageTolerance;
     if (requested !== undefined && !Number.isSafeInteger(requested)) return invalid();
     if (!await allowQuote(resource)) return fail("near_intents_quote_rate_limit");
-    const map = await mapped(context.requirements);
+    const map = mapped(context.requirements, await facilitator.api.tokens().catch(unavailable));
     const slippage = Math.max(limits.min, Math.min(limits.max, requested as number | undefined ?? limits.default));
     const deadline = new Date((now() + context.requirements.maxTimeoutSeconds) * 1000).toISOString();
     const request: JsonObject = { dry: false, swapType: "EXACT_OUTPUT", depositType: "ORIGIN_CHAIN",
@@ -195,23 +201,29 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
       originAsset: map.originId, destinationAsset: map.targetId, amount: map.dest.amount, recipient: map.recipient,
       recipientType: "DESTINATION_CHAIN", refundTo: refund, refundType: "ORIGIN_CHAIN", deadline, slippageTolerance: slippage,
       ...(facilitator.appFees ? { appFees: facilitator.appFees } : {}), ...(facilitator.referral ? { referral: facilitator.referral } : {}) };
-    const response = await facilitator.api.quote(request);
-    if ((facilitator.verifyQuote && !await facilitator.verifyQuote(response)) ||
-        !matchRequest(record(response.quoteRequest), request)) return fail("invalid_exact_near_intents_quote_unavailable");
-    const result = record(response.quote), payTo = network.canonicalAddress(text(result.depositAddress));
-    const amount = atomic(result.amountIn);
-    if (atomic(result.amountOut) !== map.dest.amount || BigInt(atomic(result.minAmountIn)) > BigInt(amount)) {
-      return fail("invalid_exact_near_intents_quote_unavailable");
-    }
-    const memo = result.depositMemo === undefined ? undefined : text(result.depositMemo);
-    if (memo !== undefined && !network.canonicalMemo) return fail("invalid_exact_near_intents_quote_unavailable");
+    let payTo: string, amount: string, memo: string | undefined;
+    try {
+      const response = await facilitator.api.quote(request);
+      if ((facilitator.verifyQuote && !await facilitator.verifyQuote(response)) ||
+          !matchRequest(record(response.quoteRequest), request)) return fail("invalid_exact_near_intents_quote_unavailable");
+      const result = record(response.quote);
+      payTo = network.canonicalAddress(text(result.depositAddress));
+      amount = atomic(result.amountIn);
+      if (atomic(result.amountOut) !== map.dest.amount || BigInt(atomic(result.minAmountIn)) > BigInt(amount)) {
+        return fail("invalid_exact_near_intents_quote_unavailable");
+      }
+      const returned = result.depositMemo === undefined ? undefined : text(result.depositMemo);
+      if ((returned !== undefined && !network.canonicalMemo) || (network.requiresMemo && returned === undefined))
+        return fail("invalid_exact_near_intents_quote_unavailable");
+      memo = returned === undefined ? undefined : network.canonicalMemo!(returned);
+    } catch (error) { return unavailable(error); }
     const expiry = String(Math.floor(Date.parse(deadline) / 1000) + 86_400);
     const quoted: PaymentRequirements = { ...context.requirements, payTo, amount, extra: { ...context.requirements.extra,
-      refundDeadline: deadline, ...(memo === undefined ? {} : { depositMemo: network.canonicalMemo!(memo) }) } };
+      refundDeadline: deadline, ...(memo === undefined ? {} : { depositMemo: memo }) } };
     const operationToken = await token(quoted, resource, expiry);
     return { success: false, errorReason: "requirements_unresolved", transaction: "", network: network.network,
       extra: { depositAddress: payTo, amountIn: amount, refundDeadline: deadline, operationToken,
-        ...(memo === undefined ? {} : { depositMemo: quoted.extra!.depositMemo }) } };
+        ...(memo === undefined ? {} : { depositMemo: memo }) } };
   }
 
   async function settleTransfer(context: SettleContext, resource: string) {
@@ -234,26 +246,22 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
     const transfer = matching.find((entry) => isAtomicAmount(entry.amount) && BigInt(entry.amount) >= BigInt(req.amount));
     if (!transfer) return fail("invalid_exact_transaction_proof_insufficient_amount");
     const payer = network.canonicalAddress(transfer.from);
-    const deadline = Date.parse(String(req.extra?.refundDeadline)) / 1000;
-    if (!Number.isSafeInteger(tx.blockTime) || tx.blockTime > now() + 60 || tx.blockTime > deadline) {
-      return fail("invalid_exact_transaction_proof_expired");
-    }
-    const map = await mapped(context.requirements);
+    if (!Number.isSafeInteger(tx.blockTime) || tx.blockTime > now() + 60) return fail("invalid_exact_transaction_proof_expired");
+    const map = mapped(context.requirements);
     try { await facilitator.api.notify?.(txid, receiver, memo, network.network.startsWith("near:") ? payer : undefined); }
     catch { /* Status remains authoritative if notification fails. */ }
-    const status = await facilitator.api.status(receiver, memo), response = record(status.quoteResponse);
+    let status: JsonObject;
+    try { status = await facilitator.api.status(receiver, memo); }
+    catch { return { success: false, errorReason: "settlement_pending", transaction: txid, network: network.network }; }
+    const response = record(status.quoteResponse);
     if (facilitator.verifyQuote && !await facilitator.verifyQuote(response)) return fail("invalid_exact_near_intents_quote_mismatch");
     const request = record(response.quoteRequest), details = record(response.quote);
     const requestedRecipient = map.targetId === request.destinationAsset && request.amount === map.dest.amount &&
       facilitator.assets.find((item) => item.network === map.dest.network && item.oneClickId === map.targetId)?.canonicalAddress(text(request.recipient)) === map.recipient;
-    const slippage = request.slippageTolerance;
     if (!requestedRecipient || request.originAsset !== map.originId || request.swapType !== "EXACT_OUTPUT" ||
         request.dry !== false || request.depositType !== "ORIGIN_CHAIN" ||
         request.depositMode !== (network.requiresMemo ? "MEMO" : "SIMPLE") ||
         request.recipientType !== "DESTINATION_CHAIN" || request.refundType !== "ORIGIN_CHAIN" ||
-        typeof slippage !== "number" || !Number.isSafeInteger(slippage) || slippage < limits.min || slippage > limits.max ||
-        canonical(request.appFees ?? null) !== canonical(facilitator.appFees ?? null) ||
-        canonical(request.referral ?? null) !== canonical(facilitator.referral ?? null) ||
         network.canonicalAddress(text(details.depositAddress)) !== receiver || details.amountIn !== req.amount ||
         (details.depositMemo === undefined ? undefined : network.canonicalMemo?.(String(details.depositMemo))) !== memo ||
         request.deadline !== req.extra?.refundDeadline) {
@@ -269,12 +277,12 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
     }
     if (state !== "SUCCESS") return fail("invalid_exact_near_intents_quote_mismatch");
     const swaps = record(status.swapDetails);
-    if (atomic(swaps.amountOut) !== map.dest.amount) return fail("invalid_exact_near_intents_quote_mismatch");
+    if (BigInt(atomic(swaps.amountOut)) < BigInt(map.dest.amount)) return fail("invalid_exact_near_intents_quote_mismatch");
     const hashes = swaps.destinationChainTxHashes;
     const hash = Array.isArray(hashes) && isObject(hashes[0]) && typeof hashes[0].hash === "string" ? hashes[0].hash : undefined;
     if (now() > expiry) return fail("invalid_exact_transaction_proof_credential");
     const key = [req.network, receiver, ...(memo === undefined ? [] : [memo])].join(":");
-    if (!await facilitator.store.claim(key, expiry + 1)) return fail("duplicate_settlement");
+    if (!await facilitator.store.claim(key, expiry + 120)) return fail("duplicate_settlement");
     return { success: true, network: network.network, transaction: txid, payer, amount: req.amount,
       extra: { destinationNetwork: map.dest.network, destinationAmount: map.dest.amount, ...(hash ? { destinationTxHash: hash } : {}) } };
   }
@@ -306,7 +314,9 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
   return {
     scheme: "exact", network: network.network, defaultMethod: "transaction-proof", deliveryMethod: "near-intents",
     methods: { "transaction-proof": { defaultFlow: "upfront", flows: ["upfront"] } },
-    supportedExtra: { "transaction-proof": { bindingModes: ["instrument"] }, "near-intents": { slippageTolerance: limits } },
+    supportedExtra: { "transaction-proof": {
+      "transaction-proof": { bindingModes: ["instrument"] }, "near-intents": { slippageTolerance: limits },
+    } },
     create,
     async settle(context) {
       const resource = resourceUrl(context.payment.resource?.url);

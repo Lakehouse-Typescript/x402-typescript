@@ -1,8 +1,9 @@
 import {
-  type Address, type Hex, decodeEventLog, encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters, zeroAddress,
+  type Address, type Hex, decodeEventLog, encodeAbiParameters, encodeFunctionData, hashTypedData, parseAbi, parseAbiParameters,
+  recoverTypedDataAddress, zeroAddress,
 } from "viem";
 import {
-  PaymentError, canonical, isObject, randomHex, sha256,
+  PaymentError, canonical, errorCode, isAtomicAmount, isObject, outcomeUnknown, randomHex, sha256,
 } from "@x402-typescript/core";
 import type {
   CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, Settlement, SettleContext, VerifyContext, VerifyResult,
@@ -10,7 +11,7 @@ import type {
 import {
   address, authorizationData, chainId, hex, permit2, permitNonce, uint,
 } from "@x402-typescript/evm";
-import type { ContractCall, EvmSigner, EvmTransport } from "@x402-typescript/evm";
+import type { ContractCall, EvmSigner, EvmTransport, TypedMessage } from "@x402-typescript/evm";
 import {
   batchAbi, batchContract, batchDomain, channelId, checkConfig, claimData, depositNonce, depositWitness,
   eq, erc3009Collector, fail, parseConfig, parseVoucher, permit2Collector, refundData, u128, voucherData,
@@ -42,14 +43,16 @@ const encoder = new TextEncoder();
 const events = parseAbi([
   "event Settled(address indexed receiver,address indexed token,address indexed sender,uint128 amount)",
   "event Refunded(bytes32 indexed channelId,address indexed sender,uint128 amount)",
+  "event Deposited(bytes32 indexed channelId,address indexed sender,uint128 amount,uint128 newBalance)",
 ]);
+const erc1271 = parseAbi(["function isValidSignature(bytes32 hash,bytes signature) view returns (bytes4)"]);
 const halfOrder = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
-function signature(value: unknown, eoa: boolean): Hex {
-  const sig = hex(value);
-  if (eoa && (sig.length !== 132 || !["1b", "1c"].includes(sig.slice(-2).toLowerCase()) || BigInt("0x" + sig.slice(66, 130)) > halfOrder)) {
-    return fail("voucher_signature");
-  }
-  return sig;
+async function recovers(signer: Address, data: TypedMessage, sig: Hex): Promise<boolean> {
+  return sig.length === 132 && ["1b", "1c"].includes(sig.slice(-2).toLowerCase()) && BigInt("0x" + sig.slice(66, 130)) <= halfOrder &&
+    eq(await recoverTypedDataAddress({ ...data, signature: sig } as never).catch(() => ""), signer);
+}
+class ChannelError extends PaymentError {
+  constructor(reason: string, readonly payer: Address, readonly snapshot: ChannelSnapshot) { super("invalid_batch_settlement_evm_" + reason); }
 }
 
 export function batchEvm(options: BatchOptions): Mechanism {
@@ -70,12 +73,33 @@ export function batchEvm(options: BatchOptions): Mechanism {
     return { channelId: id, balance: String(state[0]), totalClaimed: String(state[1]),
       withdrawRequestedAt: Number(withdrawal[1]), refundNonce: String(nonce) };
   }
+  async function signedBy(signer: Address, data: TypedMessage, sig: Hex): Promise<boolean> {
+    const code = await rpc().code?.(signer);
+    if (!code || code === "0x") return recovers(signer, data, sig);
+    return await rpc().read({ address: signer, abi: erc1271, functionName: "isValidSignature", args: [hashTypedData(data as never), sig] })
+      .catch(() => "") === "0x1626ba7e";
+  }
+  async function voucherSigned(config: ChannelConfig, voucher: Voucher): Promise<boolean> {
+    const data = voucherData(network, voucher.channelId, voucher.maxClaimableAmount, contract);
+    return eq(config.payerAuthorizer, zeroAddress) ? signedBy(config.payer, data, voucher.signature)
+      : recovers(config.payerAuthorizer, data, voucher.signature);
+  }
   async function verifyVoucher(config: ChannelConfig, voucher: Voucher): Promise<void> {
     if (!eq(channelId(network, config, contract), voucher.channelId)) return fail("channel_id_mismatch");
-    const zero = eq(config.payerAuthorizer, zeroAddress);
-    const signer = zero ? config.payer : config.payerAuthorizer;
-    const sig = signature(voucher.signature, !zero);
-    if (!await rpc().verifyTyped(signer, voucherData(network, voucher.channelId, voucher.maxClaimableAmount, contract), sig)) return fail("voucher_signature");
+    if (!await voucherSigned(config, voucher)) return fail("voucher_signature");
+  }
+  async function receiptEvents(transaction: Hex) {
+    return (await rpc().logs!(transaction)).flatMap((log) => {
+      if (!eq(log.address, contract)) return [];
+      try { return [decodeEventLog({ abi: events, data: log.data, topics: [...log.topics] as [Hex, ...Hex[]] })]; } catch { return []; }
+    });
+  }
+  async function settledState(id: Hex, transaction: Hex): Promise<JsonObject> {
+    try { return stateFor(await snapshot(id)); } catch {
+      const found = rpc().logs ? await receiptEvents(transaction).catch(() => []) : [];
+      const balance = found.flatMap((e) => e.eventName === "Deposited" && eq(e.args.channelId, id) ? [e.args.newBalance] : []).at(-1);
+      return { channelId: id, ...(balance === undefined ? {} : { balance: balance.toString() }) };
+    }
   }
   function depositCall(req: PaymentRequirements, config: ChannelConfig, voucher: Voucher, value: unknown): ContractCall {
     if (!isObject(value) || !isObject(value.authorization)) return fail("deposit_payload");
@@ -84,6 +108,8 @@ export function batchEvm(options: BatchOptions): Mechanism {
     const authorization = value.authorization;
     const method = req.extra?.assetTransferMethod ?? "eip3009";
     let collector: Address, data: Hex;
+    if (method === "eip3009" && authorization.erc3009Authorization === undefined) return fail("erc3009_authorization_required");
+    if (method === "permit2" && authorization.permit2Authorization === undefined) return fail("permit2_authorization_required");
     if (method === "eip3009" && isObject(authorization.erc3009Authorization) && authorization.permit2Authorization === undefined) {
       const a = authorization.erc3009Authorization;
       collector = erc3009Collector;
@@ -91,9 +117,10 @@ export function batchEvm(options: BatchOptions): Mechanism {
         [uint(a.validAfter), uint(a.validBefore), BigInt(hex(a.salt, 32)), hex(a.signature)]);
     } else if (method === "permit2" && isObject(authorization.permit2Authorization) && authorization.erc3009Authorization === undefined) {
       const a = authorization.permit2Authorization;
-      if (!isObject(a.permitted) || !isObject(a.witness) || !eq(address(a.from), config.payer) ||
-          !eq(address(a.spender), permit2Collector) || !eq(address(a.permitted.token), config.token) ||
-          uint(a.permitted.amount) !== amount || !eq(hex(a.witness.channelId, 32), voucher.channelId)) return fail("deposit_payload");
+      if (!isObject(a.permitted) || !isObject(a.witness) || !eq(address(a.from), config.payer) || !eq(address(a.permitted.token), config.token) ||
+          !eq(hex(a.witness.channelId, 32), voucher.channelId)) return fail("deposit_payload");
+      if (!eq(address(a.spender), permit2Collector)) return fail("permit2_invalid_spender");
+      if (uint(a.permitted.amount) !== amount) return fail("permit2_amount_mismatch");
       collector = permit2Collector;
       data = encodeAbiParameters(parseAbiParameters("uint256,uint256,bytes,bytes"),
         [permitNonce(a.nonce), uint(a.deadline), hex(a.signature), "0x"]);
@@ -104,27 +131,57 @@ export function batchEvm(options: BatchOptions): Mechanism {
     const req = context.requirements, p = context.payment.payload;
     if (req.network !== network || req.scheme !== "batch-settlement") return fail("network");
     await checkChain();
-    if (submittedByClient && (p.pendingId !== undefined || p.cancel !== undefined)) return fail("payload_type");
+    if (submittedByClient && p.pendingId !== undefined) return fail("unexpected_pending_id");
+    if (submittedByClient && p.cancel !== undefined) return fail("unexpected_cancel");
     if (!["deposit", "voucher", "refund"].includes(String(p.type))) return fail("payload_type");
     const config = parseConfig(p.channelConfig), voucher = parseVoucher(p.voucher);
-    checkConfig(req, config);
+    checkConfig(req, config, p.type === "refund");
     await verifyVoucher(config, voucher);
     const snapshotValue = await snapshot(voucher.channelId);
     const ceiling = u128(voucher.maxClaimableAmount);
     const deposit = p.type === "deposit" && isObject(p.deposit) ? u128(p.deposit.amount) : 0n;
     if (p.type === "deposit" && !deposit) return fail("deposit_payload");
-    if (p.type !== "refund") {
-      if (snapshotValue.withdrawRequestedAt) return fail("withdrawal_pending");
-      if (ceiling <= u128(snapshotValue.totalClaimed) || ceiling < u128(snapshotValue.totalClaimed) + u128(paymentMax(context)) ||
-          ceiling > u128(snapshotValue.balance) + deposit || (p.type === "voucher" && !u128(snapshotValue.balance))) return fail("deposit_insufficient");
-    } else if (ceiling < u128(snapshotValue.totalClaimed)) return fail("voucher_payload");
+    const balance = u128(snapshotValue.balance), claimed = u128(snapshotValue.totalClaimed), refunding = p.type === "refund";
+    const reject = (reason: string): never => { throw new ChannelError(reason, config.payer, snapshotValue); };
+    if (p.type !== "deposit" && !balance) return reject("channel_not_found");
+    if (!refunding && snapshotValue.withdrawRequestedAt) return reject("withdrawal_pending");
+    if (ceiling > balance + deposit) return reject("cumulative_exceeds_balance");
+    if (refunding ? ceiling < claimed : ceiling <= claimed || ceiling < claimed + u128(paymentMax(context))) return reject("cumulative_below_claimed");
+    if (refunding && p.amount !== undefined && (!isAtomicAmount(p.amount) || p.amount === "0")) return fail("refund_amount_invalid");
+    const claim = refunding ? refundClaim(context, config, voucher) : undefined;
+    if (refunding && balance <= (claim && u128(claim.totalClaimed) > claimed ? u128(claim.totalClaimed) : claimed)) return reject("refund_no_balance");
     const depositTx = p.type === "deposit" ? depositCall(req, config, voucher, p.deposit) : undefined;
-    return { config, voucher, snapshot: snapshotValue, deposit: deposit.toString(), depositTx, type: p.type as "deposit" | "voucher" | "refund" };
+    return { config, voucher, snapshot: snapshotValue, deposit: deposit.toString(), depositTx, claim, type: p.type as "deposit" | "voucher" | "refund" };
+  }
+  function parseClaim(value: unknown): Claim {
+    if (!isObject(value) || !isObject(value.voucher)) return fail("claim_payload");
+    const { maxClaimableAmount } = value.voucher;
+    if (u128(value.totalClaimed) > u128(maxClaimableAmount)) return fail("claim_payload");
+    return { voucher: { channel: parseConfig(value.voucher.channel), maxClaimableAmount: maxClaimableAmount as string },
+      signature: hex(value.signature), totalClaimed: value.totalClaimed as string };
+  }
+  function refundClaim(context: VerifyContext, config: ChannelConfig, voucher: Voucher): Claim | undefined {
+    const claims = context.payment.payload.claims;
+    if (claims === undefined || managed(context.requirements)) {
+      return { voucher: { channel: config, maxClaimableAmount: voucher.maxClaimableAmount }, signature: voucher.signature, totalClaimed: voucher.maxClaimableAmount };
+    }
+    if (!Array.isArray(claims) || claims.length > 1) return fail("refund_payload");
+    if (!claims.length) return undefined;
+    const claim = parseClaim(claims[0]);
+    return eq(channelId(network, claim.voucher.channel, contract), voucher.channelId) ? claim : fail("refund_payload");
+  }
+  function claimArgs(claims: Claim[]) {
+    return claims.map((c) => ({ voucher: { channel: c.voucher.channel, maxClaimableAmount: u128(c.voucher.maxClaimableAmount) },
+      signature: c.signature, totalClaimed: u128(c.totalClaimed) }));
+  }
+  async function verifyClaim(c: Claim): Promise<void> {
+    await verifyVoucher(c.voucher.channel, { channelId: channelId(network, c.voucher.channel, contract),
+      maxClaimableAmount: c.voucher.maxClaimableAmount, signature: c.signature });
   }
   function paymentMax(context: VerifyContext) { return context.payment.accepted.amount; }
   async function fingerprint(context: VerifyContext): Promise<string> {
-    const { pendingId: _pending, cancel: _cancel, ...payload } = context.payment.payload;
-    return sha256(encoder.encode(canonical({ accepted: context.payment.accepted, payload })));
+    const { type, channelConfig, voucher, deposit = null } = context.payment.payload;
+    return sha256(encoder.encode(canonical({ accepted: context.payment.accepted, type, channelConfig, voucher, deposit })));
   }
   function managed(req: PaymentRequirements) {
     if (req.extra?.voucherManager !== "facilitator") return false;
@@ -170,10 +227,9 @@ export function batchEvm(options: BatchOptions): Mechanism {
       charged = u128(correction.chargedCumulativeAmount);
       if (charged > u128(snap.balance) || charged < u128(snap.totalClaimed)) return fail("channel_state");
       if (charged > u128(snap.totalClaimed)) {
-        const ceiling = String(proof.signedMaxClaimable);
-        if (u128(ceiling) < charged) return fail("voucher_payload");
-        const sig = signature(proof.signature, !eq(config.payerAuthorizer, zeroAddress));
-        if (!await rpc().verifyTyped(signer.address, voucherData(network, id, ceiling, contract), sig)) return fail("voucher_signature");
+        const signed = parseVoucher({ channelId: id, maxClaimableAmount: proof.signedMaxClaimable, signature: proof.signature });
+        if (u128(signed.maxClaimableAmount) < charged) return fail("voucher_payload");
+        if (!await voucherSigned(config, signed)) return fail("voucher_signature");
       }
     }
     if (charged < u128(snap.totalClaimed)) charged = u128(snap.totalClaimed);
@@ -184,8 +240,9 @@ export function batchEvm(options: BatchOptions): Mechanism {
     if (u128(snap.balance) >= ceiling && u128(snap.balance) > 0n) return { payload: { type: "voucher", channelConfig: config, voucher } };
     const needed = ceiling - u128(snap.balance);
     const target = req.extra?.minDeposit === undefined ? needed : u128(req.extra.minDeposit);
-    const amount = target > needed ? target : needed;
-    if (!options.maxDeposit || amount > u128(options.maxDeposit)) return fail("deposit_limit");
+    const limit = options.maxDeposit ? u128(options.maxDeposit) : 0n;
+    if (needed > limit) return fail("deposit_limit");
+    const amount = target > limit ? limit : target > needed ? target : needed;
     const deadline = String(now() + req.maxTimeoutSeconds);
     let authorization: JsonObject;
     if ((req.extra?.assetTransferMethod ?? "eip3009") === "eip3009") {
@@ -206,9 +263,19 @@ export function batchEvm(options: BatchOptions): Mechanism {
     return { payload: { type: "deposit", channelConfig: config, voucher, deposit: { amount: amount.toString(), authorization } } };
   }
 
+  function foreign(owner: string | undefined, stored: BatchRecord | undefined, data: Awaited<ReturnType<typeof inspect>>): boolean {
+    if (stored?.owner) return stored.owner !== owner;
+    return !!owner && (data.type !== "deposit" || !!stored || u128(data.snapshot.balance) > 0n);
+  }
   async function verify(context: VerifyContext): Promise<VerifyResult> {
+    try { return await check(context); } catch (error) {
+      if (!(error instanceof ChannelError)) throw error;
+      return { isValid: false, invalidReason: error.code, payer: error.payer, extra: stateFor(error.snapshot) };
+    }
+  }
+  async function check(context: VerifyContext): Promise<VerifyResult> {
     const data = await inspect(context, true);
-    if (data.depositTx) await rpc().simulate(data.depositTx);
+    if (data.depositTx) try { await rpc().simulate(data.depositTx); } catch { return fail("deposit_simulation_failed"); }
     const basic = { isValid: true, payer: data.config.payer, extra: { ...stateFor(data.snapshot) } };
     if (!managed(context.requirements)) return basic;
     if (!store) return fail("store_required");
@@ -216,8 +283,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
     const owner = await caller(context.requirements);
     return store.update(key(data.voucher.channelId), async (stored) => {
       const record = currentRecord(data.snapshot, stored);
-      if (record.owner && record.owner !== owner) return fail("delegated_settle_unauthenticated");
-      if (owner && !record.owner && data.type !== "deposit") return fail("delegated_settle_unauthenticated");
+      if (foreign(owner, stored, data)) return fail("delegated_settle_unauthenticated");
       if (owner) record.owner = owner;
       if (record.pending && record.pending.expires > now()) return fail("channel_busy");
       const expected = u128(record.charged) + (data.type === "refund" ? 0n : u128(paymentMax(context)));
@@ -236,41 +302,50 @@ export function batchEvm(options: BatchOptions): Mechanism {
     }
     if (payload.type === "refund" && extra && isObject(payload.voucher)) {
       const config = parseConfig(payload.channelConfig), voucher = parseVoucher(payload.voucher);
-      const nonce = String(extra.refundNonce);
-      const amount = payload.amount === undefined ? (u128(extra.balance) - u128(voucher.maxClaimableAmount)).toString() : String(payload.amount);
-      u128(amount);
-      const refundSigner = managed(context.requirements) && context.requirements.extra?.refundAuthorizer !== undefined
-        ? options.refundSigner : options.receiverSigner;
-      const authorizer = managed(context.requirements) && context.requirements.extra?.refundAuthorizer !== undefined
-        ? address(context.requirements.extra.refundAuthorizer) : config.receiverAuthorizer;
-      payload.refundNonce = nonce;
+      const unclaimed = u128(extra.balance) - u128(voucher.maxClaimableAmount);
+      if (unclaimed <= 0n) return { ...context.payment, payload };
+      const nonce = String(extra.refundNonce), amount = payload.amount === undefined ? unclaimed.toString() : String(payload.amount);
+      const claim: Claim = { voucher: { channel: config, maxClaimableAmount: voucher.maxClaimableAmount },
+        signature: voucher.signature, totalClaimed: voucher.maxClaimableAmount };
+      const terms = context.requirements.extra;
+      const owned = terms?.voucherManager === "facilitator" && terms.refundAuthorizer !== undefined;
+      const refundSigner = owned ? options.refundSigner : options.receiverSigner;
+      const authorizer = owned ? address(terms.refundAuthorizer) : config.receiverAuthorizer;
+      Object.assign(payload, { amount, refundNonce: nonce, claims: [claim] });
       if (refundSigner && eq(refundSigner.address, authorizer)) {
         payload.refundAuthorizerSignature = await refundSigner.signTypedData(refundData(network, voucher.channelId, nonce, amount, contract));
       }
-      if (options.receiverSigner && eq(options.receiverSigner.address, config.receiverAuthorizer) &&
-          u128(voucher.maxClaimableAmount) > u128(extra.totalClaimed)) {
-        const claim: Claim = { voucher: { channel: config, maxClaimableAmount: voucher.maxClaimableAmount },
-          signature: voucher.signature, totalClaimed: voucher.maxClaimableAmount };
+      if (options.receiverSigner && eq(options.receiverSigner.address, config.receiverAuthorizer)) {
         payload.claimAuthorizerSignature = await options.receiverSigner.signTypedData(claimData(network, [claim], contract));
       }
     }
     return { ...context.payment, payload };
   }
 
-  async function submit(transactionCall: ContractCall): Promise<{ transaction: Hex; success: boolean; errorReason?: string }> {
-    await rpc().simulate(transactionCall);
-    const transaction = await rpc().send(transactionCall);
+  async function submit(kind: "deposit" | "refund" | "claim" | "settle", transactionCall: ContractCall): Promise<{ transaction: Hex | ""; success: boolean; errorReason?: string }> {
+    const failed = (reason: string, transaction: Hex | "" = "") => ({ transaction, success: false, errorReason: "invalid_batch_settlement_evm_" + reason });
+    try { await rpc().simulate(transactionCall); } catch { return failed(kind + "_simulation_failed"); }
+    let transaction: Hex;
+    try { transaction = await rpc().send(transactionCall); }
+    catch (error) {
+      return errorCode(error, "") === outcomeUnknown ? { transaction: "", success: false, errorReason: outcomeUnknown } : failed(kind + "_transaction_failed");
+    }
     try {
-      const result = await rpc().confirm(transaction);
-      return result === "success" ? { transaction, success: true } : { transaction, success: false, errorReason: "settlement_failed" };
+      return await rpc().confirm(transaction) === "success" ? { transaction, success: true } : failed("transaction_reverted", transaction);
     } catch { return { transaction, success: false, errorReason: "settlement_pending" }; }
   }
 
-  async function settle(context: SettleContext) {
+  async function settle(context: SettleContext): Promise<Settlement> {
+    try { return await commit(context); } catch (error) {
+      if (!(error instanceof ChannelError)) throw error;
+      return { success: false, transaction: "", network, payer: error.payer, errorReason: error.code, extra: { channelState: stateFor(error.snapshot) } };
+    }
+  }
+  async function commit(context: SettleContext): Promise<Settlement> {
     const req = context.requirements, p = context.payment.payload;
     if (p.type === "claim" || p.type === "settle") return operation(context);
     const data = await inspect(context, false);
-    if (!managed(req) && data.type === "voucher") return fail("server_managed_settlement_required");
+    if (!managed(req) && data.type === "voucher") return fail("payload_type");
     const actual = u128(req.amount);
     if (actual > u128(context.payment.accepted.amount)) return fail("amount");
     if (p.cancel !== undefined && (p.cancel !== true || actual !== 0n)) return fail("payload_type");
@@ -280,7 +355,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
       const owner = await caller(req);
       return store.update<Settlement>(key(data.voucher.channelId), async (stored) => {
         const record = currentRecord(data.snapshot, stored);
-        if ((record.owner && record.owner !== owner) || (owner && !record.owner && data.type !== "deposit")) return fail("delegated_settle_unauthenticated");
+        if (foreign(owner, stored, data)) return fail("delegated_settle_unauthenticated");
         if (owner) record.owner = owner;
         if (record.pending && record.pending.expires > now() &&
             (record.pending.fingerprint !== fp || (p.pendingId !== undefined && p.pendingId !== record.pending.id))) return fail("pending_id_mismatch");
@@ -291,28 +366,36 @@ export function batchEvm(options: BatchOptions): Mechanism {
           delete record.pending;
           return { record, result: { success: true, transaction: "", network, amount: "", extra: { chargedAmount: "0", channelState: stateFor(data.snapshot, record), chargeCount: record.chargeCount } } };
         }
-        const result = await finish(context, data);
-        if (!result.success) return { record, result };
-        if (data.type !== "refund") {
+        const result = await finish(context, data).catch((error: unknown): Settlement => {
+          if (!(error instanceof PaymentError)) throw error;
+          return { success: false, transaction: "", network, payer: data.config.payer, errorReason: error.code };
+        });
+        if (!result.success) {
+          if (result.errorReason !== "settlement_pending") delete record.pending;
+          return { record, result };
+        }
+        if (data.type === "refund") {
+          if (u128(data.voucher.maxClaimableAmount) > u128(data.snapshot.totalClaimed)) record.chargeCount = 0;
+        } else {
           record.charged = (u128(record.charged) + actual).toString();
           record.chargeCount++;
           record.latest = { config: data.config, voucher: data.voucher };
         }
         delete record.pending;
         return { record, result: { ...result, extra: { ...result.extra, ...(data.type === "refund" ? {} : { chargedAmount: actual.toString() }),
-          chargeCount: record.chargeCount, channelState: stateFor(await snapshot(data.voucher.channelId), record) } } };
+          chargeCount: record.chargeCount, channelState: { ...result.extra?.channelState as JsonObject, chargedCumulativeAmount: record.charged } } } };
       });
     }
     return finish(context, data);
   }
 
-  async function finish(context: SettleContext, data: Awaited<ReturnType<typeof inspect>>) {
+  async function finish(context: SettleContext, data: Awaited<ReturnType<typeof inspect>>): Promise<Settlement> {
     const base = { network, payer: data.config.payer };
-    if (data.type === "voucher") return { ...base, success: true, transaction: "", amount: "", extra: { channelState: stateFor(data.snapshot), chargedAmount: context.requirements.amount } };
+    if (data.type === "voucher") return { ...base, success: true, transaction: "", amount: "", extra: { channelState: stateFor(data.snapshot) } };
     if (data.type === "deposit" && data.depositTx) {
-      const result = await submit(data.depositTx);
+      const result = await submit("deposit", data.depositTx);
       return { ...base, ...result, amount: data.deposit, asset: data.config.token,
-        ...(result.success ? { extra: { channelState: stateFor(await snapshot(data.voucher.channelId)), chargedAmount: context.requirements.amount } } : {}) };
+        ...(result.success ? { extra: { channelState: await settledState(data.voucher.channelId, result.transaction as Hex) } } : {}) };
     }
     if (data.type === "refund") return refund(context, data);
     return fail("payload_type");
@@ -322,92 +405,75 @@ export function batchEvm(options: BatchOptions): Mechanism {
     if (!signer || !eq(signer.address, expected)) return fail("authorizer_not_configured");
     return signer.signTypedData(message);
   }
-  async function refund(context: SettleContext, data: Awaited<ReturnType<typeof inspect>>) {
-    const { config, voucher, snapshot: snap } = data;
-    const p = context.payment.payload;
-    const unclaimed = u128(snap.balance) - u128(voucher.maxClaimableAmount);
-    if (unclaimed < 0n) return fail("refund_payload");
+  async function refund(context: SettleContext, data: Awaited<ReturnType<typeof inspect>>): Promise<Settlement> {
+    const { config, voucher, snapshot: snap, claim } = data;
+    const p = context.payment.payload, consent = managed(context.requirements) ? context.requirements.extra?.refundAuthorizer : undefined;
+    const claiming = !!claim && u128(claim.totalClaimed) > u128(snap.totalClaimed);
+    if (consent !== undefined && p.refundAuthorizerSignature === undefined) return fail("refund_authorizer_signature");
+    if (!managed(context.requirements) && (p.refundAuthorizerSignature === undefined || (claiming && p.claimAuthorizerSignature === undefined)) &&
+        !await options.authorizeOperation?.("refund", context.requirements)) return fail("delegated_settle_unauthenticated");
+    const unclaimed = u128(snap.balance) - u128(claiming ? claim.totalClaimed : snap.totalClaimed);
     const value = p.amount === undefined ? unclaimed.toString() : String(p.amount);
     if (u128(value) > unclaimed) return fail("refund_payload");
-    const claim: Claim = { voucher: { channel: config, maxClaimableAmount: voucher.maxClaimableAmount }, signature: voucher.signature, totalClaimed: voucher.maxClaimableAmount };
     const calls: Hex[] = [];
-    if (u128(voucher.maxClaimableAmount) > u128(snap.totalClaimed)) {
+    if (claiming) {
+      await verifyClaim(claim);
       const claimSig = p.claimAuthorizerSignature === undefined
         ? await signFor(options.receiverSigner, config.receiverAuthorizer, claimData(network, [claim], contract))
-        : signature(p.claimAuthorizerSignature, true);
-      if (!await rpc().verifyTyped(config.receiverAuthorizer, claimData(network, [claim], contract), claimSig)) return fail("claim_authorizer_signature");
-      calls.push(encodeFunctionData({ abi: batchAbi, functionName: "claimWithSignature", args: [[{
-        voucher: { channel: config, maxClaimableAmount: u128(voucher.maxClaimableAmount) }, signature: voucher.signature, totalClaimed: u128(voucher.maxClaimableAmount),
-      }], claimSig] } as never));
+        : hex(p.claimAuthorizerSignature);
+      if (!await signedBy(config.receiverAuthorizer, claimData(network, [claim], contract), claimSig)) return fail("claim_authorizer_signature");
+      calls.push(encodeFunctionData({ abi: batchAbi, functionName: "claimWithSignature", args: [claimArgs([claim]), claimSig] } as never));
     }
-    const auth = managed(context.requirements) && context.requirements.extra?.refundAuthorizer !== undefined
-      ? address(context.requirements.extra.refundAuthorizer) : config.receiverAuthorizer;
-    if (managed(context.requirements) && context.requirements.extra?.refundAuthorizer === undefined && !options.managed?.delegatedRefund) return fail("delegated_settle_unauthenticated");
+    const auth = consent === undefined ? config.receiverAuthorizer : address(consent);
     const nonce = p.refundNonce === undefined ? snap.refundNonce : String(p.refundNonce);
     if (nonce !== snap.refundNonce) return fail("refund_nonce");
     const typed = refundData(network, voucher.channelId, nonce, value, contract);
     const refundSig = p.refundAuthorizerSignature === undefined
-      ? await signFor(managed(context.requirements) && context.requirements.extra?.refundAuthorizer !== undefined ? options.refundSigner : options.receiverSigner, auth, typed)
-      : signature(p.refundAuthorizerSignature, true);
-    if (!await rpc().verifyTyped(auth, typed, refundSig)) return fail("refund_authorizer_signature");
+      ? await signFor(options.receiverSigner, auth, typed) : hex(p.refundAuthorizerSignature);
+    if (!await signedBy(auth, typed, refundSig)) return fail("refund_authorizer_signature");
     const chainRefundSig = eq(auth, config.receiverAuthorizer) ? refundSig :
       await signFor(options.receiverSigner, config.receiverAuthorizer, typed);
     calls.push(encodeFunctionData({ abi: batchAbi, functionName: "refundWithSignature",
       args: [config, u128(value), uint(nonce), chainRefundSig] } as never));
-    const result = await submit(call("multicall", [calls]));
-    return { ...result, network, payer: config.payer, amount: value,
-      ...(result.success ? { extra: { channelState: stateFor(await snapshot(voucher.channelId)) } } : {}) };
+    const result = await submit("refund", call("multicall", [calls])), base = { network, payer: config.payer };
+    if (!result.success) return { ...base, ...result, amount: value };
+    const moved = rpc().logs ? await receiptEvents(result.transaction as Hex).then((found) => found.reduce((sum, e) =>
+      e.eventName === "Refunded" && eq(e.args.channelId, voucher.channelId) ? sum + e.args.amount : sum, 0n), () => undefined) : undefined;
+    const extra = { channelState: await settledState(voucher.channelId, result.transaction as Hex) };
+    if (moved === 0n) return { ...base, ...result, success: false, amount: "0", errorReason: "invalid_batch_settlement_evm_refund_no_balance", extra };
+    return { ...base, ...result, amount: moved?.toString() ?? value, extra };
   }
 
-  async function operation(context: SettleContext) {
+  async function operation(context: SettleContext): Promise<Settlement> {
     const p = context.payment.payload, type = p.type as "claim" | "settle";
     if (!options.authorizeOperation || !await options.authorizeOperation(type, context.requirements)) return fail("operation_unauthorized");
     await checkChain();
     if (type === "settle") {
       const receiver = address(p.receiver), token = address(p.token);
-      if (!eq(receiver, context.requirements.payTo) || !eq(token, context.requirements.asset)) return fail("channel_config");
+      if (!eq(receiver, context.requirements.payTo)) return fail("receiver_mismatch");
+      if (!eq(token, context.requirements.asset)) return fail("token_mismatch");
       if (!rpc().logs) return fail("receipt_unavailable");
-      const result = await submit(call("settle", [receiver, token]));
+      const result = await submit("settle", call("settle", [receiver, token]));
       if (!result.success) return { ...result, network };
       try {
-        let amount = 0n;
-        for (const log of await rpc().logs!(result.transaction)) {
-          if (!eq(log.address, contract)) continue;
-          try {
-            const event = decodeEventLog({ abi: events, data: log.data, topics: [...log.topics] as [Hex, ...Hex[]] });
-            if (event.eventName === "Settled" && eq(event.args.receiver, receiver) && eq(event.args.token, token)) amount += event.args.amount;
-          } catch { /* Other contract events are unrelated to settlement. */ }
-        }
+        const amount = (await receiptEvents(result.transaction as Hex)).reduce((sum, e) =>
+          e.eventName === "Settled" && eq(e.args.receiver, receiver) && eq(e.args.token, token) ? sum + e.args.amount : sum, 0n);
         return { ...result, network, amount: amount.toString() };
       } catch { return { ...result, success: false, errorReason: "settlement_pending", network }; }
     }
     if (!Array.isArray(p.claims) || !p.claims.length || p.claims.length > 100) return fail("claim_payload");
-    const claims: Claim[] = p.claims.map((item: unknown) => {
-      if (!isObject(item) || !isObject(item.voucher)) return fail("claim_payload");
-      const config = parseConfig(item.voucher.channel);
-      checkConfig(context.requirements, config);
-      u128(item.voucher.maxClaimableAmount); u128(item.totalClaimed);
-      return { voucher: { channel: config, maxClaimableAmount: item.voucher.maxClaimableAmount as string },
-        signature: hex(item.signature), totalClaimed: item.totalClaimed as string };
-    });
-    for (const c of claims) {
-      if (u128(c.totalClaimed) > u128(c.voucher.maxClaimableAmount)) return fail("claim_payload");
-      await verifyVoucher(c.voucher.channel, { channelId: channelId(network, c.voucher.channel, contract),
-        maxClaimableAmount: c.voucher.maxClaimableAmount, signature: c.signature });
-    }
-    const contractClaims = claims.map((c) => ({ voucher: { channel: c.voucher.channel, maxClaimableAmount: u128(c.voucher.maxClaimableAmount) },
-      signature: c.signature, totalClaimed: u128(c.totalClaimed) }));
-    const signatureValue = p.claimAuthorizerSignature === undefined ? undefined : signature(p.claimAuthorizerSignature, true);
-    if (signatureValue && !await rpc().verifyTyped(claims[0]!.voucher.channel.receiverAuthorizer, claimData(network, claims, contract), signatureValue)) return fail("claim_authorizer_signature");
-    try {
-      const result = await submit(call(signatureValue ? "claimWithSignature" : "claim",
-        signatureValue ? [contractClaims, signatureValue] : [contractClaims]));
-      return { ...result, network, amount: "" };
-    } catch {
-      const channel = claims.length === 1 ? await snapshot(channelId(network, claims[0]!.voucher.channel, contract)).catch(() => undefined) : undefined;
-      return { success: false, transaction: "", network, amount: "", errorReason: "invalid_batch_settlement_evm_claim_simulation_failed",
-        ...(channel ? { extra: { channelState: stateFor(channel) } } : {}) };
-    }
+    const claims: Claim[] = p.claims.map(parseClaim), contractClaims = claimArgs(claims);
+    if (claims.some((c) => !eq(c.voucher.channel.receiverAuthorizer, claims[0]!.voucher.channel.receiverAuthorizer))) return fail("claim_payload");
+    for (const c of claims) { checkConfig(context.requirements, c.voucher.channel, true); await verifyClaim(c); }
+    const authorizer = claims[0]!.voucher.channel.receiverAuthorizer, typed = claimData(network, claims, contract);
+    const signatureValue = p.claimAuthorizerSignature !== undefined ? hex(p.claimAuthorizerSignature)
+      : options.receiverSigner && eq(options.receiverSigner.address, authorizer) ? await options.receiverSigner.signTypedData(typed) : undefined;
+    if (signatureValue && !await signedBy(authorizer, typed, signatureValue)) return fail("claim_authorizer_signature");
+    const result = await submit("claim", call(signatureValue ? "claimWithSignature" : "claim",
+      signatureValue ? [contractClaims, signatureValue] : [contractClaims]));
+    const channel = claims.length === 1 && result.errorReason === "invalid_batch_settlement_evm_claim_simulation_failed"
+      ? await snapshot(channelId(network, claims[0]!.voucher.channel, contract)).catch(() => undefined) : undefined;
+    return { ...result, network, amount: "", ...(channel ? { extra: { channelState: stateFor(channel) } } : {}) };
   }
 
   return {

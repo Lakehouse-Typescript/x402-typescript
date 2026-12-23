@@ -1,0 +1,9 @@
+x402-typescript
+
+Protocol references: x402 Foundation, Apache License 2.0.
+https://github.com/x402-foundation/x402/tree/e710b4a4a2f586a35bc695bbe7434f4fb3415117/specs
+
+Masumi vested_pay V2 compiled blueprint
+Copyright Masumi Network contributors.
+Licensed under Apache-2.0.
+https://github.com/masumi-network/masumi-payment-service/blob/d74b2c319228bcbef36632de37875c388dcee7ce/smart-contracts/payment-v2/plutus.json

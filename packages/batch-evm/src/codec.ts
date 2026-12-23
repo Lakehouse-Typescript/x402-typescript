@@ -62,16 +62,18 @@ export function claimData(network: Network, claims: Claim[], contract: Address =
       maxClaimableAmount: u128(c.voucher.maxClaimableAmount), totalClaimed: u128(c.totalClaimed) })) } };
 }
 export function parseConfig(value: unknown): ChannelConfig {
-  if (!isObject(value) || !Number.isSafeInteger(value.withdrawDelay) || Number(value.withdrawDelay) < 900 ||
-      Number(value.withdrawDelay) > 2_592_000) return fail("channel_config");
+  if (!isObject(value) || !Number.isSafeInteger(value.withdrawDelay)) return fail("channel_config");
+  if (Number(value.withdrawDelay) < 900 || Number(value.withdrawDelay) > 2_592_000) return fail("withdraw_delay_out_of_range");
   return { payer: address(value.payer), payerAuthorizer: address(value.payerAuthorizer), receiver: address(value.receiver),
     receiverAuthorizer: address(value.receiverAuthorizer), token: address(value.token), withdrawDelay: Number(value.withdrawDelay), salt: hex(value.salt, 32) };
 }
-export function checkConfig(req: PaymentRequirements, config: ChannelConfig): void {
-  const extra = req.extra ?? {};
-  if (eq(config.payer, zeroAddress) || eq(config.receiverAuthorizer, zeroAddress) ||
-      !eq(config.receiver, req.payTo) || !eq(config.token, req.asset) ||
-      !eq(config.receiverAuthorizer, address(extra.receiverAuthorizer)) || config.withdrawDelay !== extra.withdrawDelay) return fail("channel_config");
+export function checkConfig(req: PaymentRequirements, config: ChannelConfig, serverAuthored = false): void {
+  const extra = req.extra ?? {}, stated = (value: unknown) => !serverAuthored || value !== undefined;
+  if (eq(config.payer, zeroAddress) || eq(config.receiverAuthorizer, zeroAddress)) return fail("channel_config");
+  if (!eq(config.receiver, req.payTo)) return fail("receiver_mismatch");
+  if (!eq(config.token, req.asset)) return fail("token_mismatch");
+  if (stated(extra.receiverAuthorizer) && !eq(config.receiverAuthorizer, address(extra.receiverAuthorizer))) return fail("receiver_authorizer_mismatch");
+  if (stated(extra.withdrawDelay) && config.withdrawDelay !== extra.withdrawDelay) return fail("withdraw_delay_mismatch");
   if (extra.voucherManager !== undefined && !["server", "facilitator"].includes(String(extra.voucherManager))) return fail("voucher_manager");
   if (extra.voucherManager === "facilitator" && extra.refundAuthorizer !== undefined &&
       !eq("0x" + config.salt.slice(-40), address(extra.refundAuthorizer))) return fail("refund_authorizer_mismatch");

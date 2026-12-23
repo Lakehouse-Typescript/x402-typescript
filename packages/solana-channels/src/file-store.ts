@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { link, mkdir, open, readFile, rename, rmdir, unlink } from "node:fs/promises";
+import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { PaymentError } from "@x402-typescript/core";
+import { JsonFileStore } from "@x402-typescript/storage";
 import type { BatchChannelRecord, BatchChannelStore } from "./batch-store.js";
 import type { IdentityStore } from "./transport.js";
 import type { RecoveryRecord, RecoveryStore } from "./recovery.js";
@@ -36,44 +36,18 @@ export class FileIdentityStore implements IdentityStore {
     } finally { await unlink(temporary).catch(() => {}); }
   }
 }
-class JsonFileStore<T> {
-  constructor(private readonly directory: string, private readonly lockTimeoutMs: number) {}
-  async update<R>(key: string, action: (current: T | undefined) => Promise<{ record?: T; result: R }>): Promise<R> {
-    await mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const path = join(this.directory, digest(key) + ".json"), lock = path + ".lock";
-    const deadline = Date.now() + this.lockTimeoutMs;
-    for (;;) {
-      try { await mkdir(lock, { mode: 0o700 }); break; }
-      catch (error) {
-        if (!exists(error)) throw error;
-        if (Date.now() >= deadline) throw new PaymentError("invalid_svm_channel_store_busy");
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-    }
-    try {
-      let current: T | undefined;
-      try { current = JSON.parse(await readFile(path, "utf8")) as T; }
-      catch (error) { if (!missing(error)) throw error; }
-      const { record, result } = await action(current);
-      if (record) {
-        const temporary = await writeTemporary(path, JSON.stringify(record));
-        try { await rename(temporary, path); } finally { await unlink(temporary).catch(() => {}); }
-      } else if (current) await unlink(path);
-      await syncDirectory(this.directory);
-      return result;
-    } finally { await rmdir(lock); }
-  }
-}
+const channelFiles = <T>(directory: string, lockTimeoutMs: number) =>
+  new JsonFileStore<T>(directory, { suffix: ".json", busyCode: "invalid_svm_channel_store_busy", lockTimeoutMs });
 export class FileBatchChannelStore implements BatchChannelStore {
   private readonly files: JsonFileStore<BatchChannelRecord>;
-  constructor(directory: string, lockTimeoutMs = 60_000) { this.files = new JsonFileStore(directory, lockTimeoutMs); }
+  constructor(directory: string, lockTimeoutMs = 60_000) { this.files = channelFiles(directory, lockTimeoutMs); }
   update<T>(key: string, action: (current: BatchChannelRecord | undefined) => Promise<{ record?: BatchChannelRecord; result: T }>): Promise<T> {
     return this.files.update(key, action);
   }
 }
 export class FileRecoveryStore implements RecoveryStore {
   private readonly files: JsonFileStore<RecoveryRecord>;
-  constructor(directory: string, lockTimeoutMs = 60_000) { this.files = new JsonFileStore(directory, lockTimeoutMs); }
+  constructor(directory: string, lockTimeoutMs = 60_000) { this.files = channelFiles(directory, lockTimeoutMs); }
   update<T>(key: string, action: (current: RecoveryRecord | undefined) => Promise<{ record: RecoveryRecord; result: T }>): Promise<T> {
     return this.files.update(key, action);
   }

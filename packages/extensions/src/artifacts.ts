@@ -172,7 +172,48 @@ export function matchesOffer(offer: Offer, resourceUrl: string, req: PaymentRequ
     (!offer.validUntil || offer.validUntil >= now);
 }
 
-export function offerReceipt(offers: SignedArtifact[]): JsonObject { return { info: { offers } }; }
-export function receiptExtension(receipt: SignedArtifact): JsonObject { return { "offer-receipt": { info: { receipt } } }; }
+const draft = "https://json-schema.org/draft/2020-12/schema";
+
+function artifactSchema(kind: ArtifactKind, format: SignedArtifact["format"]): JsonObject {
+  const fields = kind === "offer" ? offerFields : receiptFields;
+  const index = kind === "offer" ? { acceptIndex: { type: "integer" } } : {};
+  if (format === "jws") {
+    return { type: "object", properties: { format: { type: "string", const: "jws" }, ...index, signature: { type: "string" } }, required: ["format", "signature"] };
+  }
+  return {
+    type: "object",
+    properties: {
+      format: { type: "string", const: "eip712" }, ...index,
+      payload: {
+        type: "object",
+        properties: Object.fromEntries(fields.map(([name, type]) => [name!, { type: type === "string" ? "string" : "integer" }])),
+        required: fields.map(([name]) => name!).filter((name) => name !== "validUntil" && name !== "transaction"),
+      },
+      signature: { type: "string" },
+    },
+    required: ["format", "payload", "signature"],
+  };
+}
+
+export function offerReceipt(offers: SignedArtifact[]): JsonObject {
+  const formats = [...new Set(offers.map((offer) => offer.format))].map((format) => artifactSchema("offer", format));
+  return {
+    info: { offers },
+    schema: {
+      $schema: draft, type: "object",
+      properties: { offers: { type: "array", ...(formats.length ? { items: formats.length === 1 ? formats[0]! : { oneOf: formats } } : {}) } },
+      required: ["offers"],
+    },
+  };
+}
 
 export function offersExtension(offers: SignedArtifact[]): JsonObject { return { "offer-receipt": offerReceipt(offers) }; }
+
+export function receiptExtension(receipt: SignedArtifact): JsonObject {
+  return {
+    "offer-receipt": {
+      info: { receipt },
+      schema: { $schema: draft, type: "object", properties: { receipt: artifactSchema("receipt", receipt.format) }, required: ["receipt"] },
+    },
+  };
+}

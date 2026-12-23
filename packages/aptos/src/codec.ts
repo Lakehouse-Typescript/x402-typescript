@@ -24,6 +24,7 @@ export function amount(value: unknown): bigint {
 
 export function terms(req: PaymentRequirements, network: string) {
   if (req.scheme !== "exact" || req.network !== network || !["aptos:1", "aptos:2"].includes(network)) return fail("requirements");
+  if (Array.isArray(req.extra?.splits) && req.extra.splits.length) throw new PaymentError("unsupported_payment_splits");
   return { asset: address(req.asset), recipient: address(req.payTo), amount: amount(req.amount),
     feePayer: req.extra?.feePayer === undefined ? undefined : address(req.extra.feePayer) };
 }

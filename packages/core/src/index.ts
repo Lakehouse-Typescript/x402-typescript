@@ -10,3 +10,4 @@ export * from "./resource.js";
 export * from "./proof.js";
 export * from "./near-intents.js";
 export * from "./settlement-store.js";
+export * from "./dynamic.js";

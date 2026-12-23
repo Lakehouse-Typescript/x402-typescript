@@ -1,5 +1,6 @@
-import { decodeAddress, decodeSignedTransaction, encodeMsgpack } from "algosdk";
-import type { SignedTransaction } from "algosdk";
+import {
+  SignedTransaction, decodeAddress, decodeSignedTransaction, decodeUnsignedTransaction, encodeMsgpack, encodeUnsignedTransaction,
+} from "algosdk";
 import { isAtomicAmount, PaymentError } from "@x402-typescript/core";
 import type { Network, PaymentRequirements } from "@x402-typescript/core";
 
@@ -38,15 +39,20 @@ export function decodeGroup(value: unknown): SignedTransaction[] {
     try {
       const raw = atob(entry);
       if (btoa(raw) !== entry) return fail("encoding");
-      const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0)), tx = decodeSignedTransaction(bytes);
-      if (!same(bytes, encodeMsgpack(tx))) return fail("encoding");
-      return tx;
+      const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0));
+      try {
+        const tx = decodeSignedTransaction(bytes);
+        if (same(bytes, encodeMsgpack(tx))) return tx;
+      } catch { /* An unsigned transaction may be sent without the signed envelope. */ }
+      const txn = decodeUnsignedTransaction(bytes);
+      if (!same(bytes, encodeUnsignedTransaction(txn))) return fail("encoding");
+      return new SignedTransaction({ txn });
     } catch { return fail("encoding"); }
   });
 }
 export function terms(req: PaymentRequirements, network: Network) {
   if (req.scheme !== "exact" || req.network !== network || !Number.isSafeInteger(req.maxTimeoutSeconds) ||
-      req.maxTimeoutSeconds < 1 || req.maxTimeoutSeconds > 86_400) return fail("requirements");
+      req.maxTimeoutSeconds < 1 || req.maxTimeoutSeconds > 86_400 || (Array.isArray(req.extra?.splits) && req.extra.splits.length)) return fail("requirements");
   return { asset: amount(req.asset), value: amount(req.amount), recipient: address(req.payTo),
     feePayer: req.extra?.feePayer === undefined ? undefined : address(req.extra.feePayer) };
 }

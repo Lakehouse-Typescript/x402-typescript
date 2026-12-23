@@ -2,7 +2,19 @@
   "name": "@x402-typescript/batch-evm",
   "version": "0.1.0",
   "description": "EVM batch settlement channels",
+  "keywords": [
+    "x402",
+    "payments",
+    "batch-evm"
+  ],
   "license": "Apache-2.0",
+  "homepage": "https://github.com/Lakehouse-Typescript/x402-typescript#readme",
+  "bugs": "https://github.com/Lakehouse-Typescript/x402-typescript/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/x402-typescript.git",
+    "directory": "packages/batch-evm"
+  },
   "type": "module",
   "main": "./dist/cjs/index.js",
   "module": "./dist/esm/index.js",
@@ -24,12 +36,17 @@
     "LICENSE",
     "NOTICE"
   ],
+  "sideEffects": false,
   "engines": {
     "node": ">=22.12.0"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "dependencies": {
     "@x402-typescript/core": ">=0.1.0",
     "@x402-typescript/evm": ">=0.1.0",
+    "@x402-typescript/storage": ">=0.1.0",
     "viem": "^2.38.0"
   }
 }

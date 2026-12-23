@@ -1,38 +1,64 @@
-import { PaymentError } from "./errors.js";
+import { ChargedOperationError, PaymentError } from "./errors.js";
+import { withoutBatchCorrection } from "./corrections.js";
 import { boundPayment } from "./facilitator.js";
 import { applyNearIntentsQuote, isNearIntents, matchesNearIntents } from "./near-intents.js";
+import { matchesDynamicRequirements, withDynamicRequirements } from "./dynamic.js";
 import { LegacyNetworks, toLegacyRequired } from "./legacy.js";
 import { MechanismRegistry } from "./registry.js";
-import { compareAmounts, equalRequirements, isPaymentAmount, parsePayment, parseRequired, validateExtensionEcho } from "./validation.js";
+import { outcomeUnknown } from "./settlement-store.js";
+import { alignDefaults, compareAmounts, equalRequirements, isPaymentAmount, parsePayment, parseRequired, dynamicExtensionFields, validateExtensionEcho } from "./validation.js";
 import type {
-  FacilitatorPort, Mechanism, PaymentMessage, PaymentPayload, PaymentRequired, PaymentRequirements,
+  FacilitatorPort, HttpRequestEvidence, JsonObject, Mechanism, Network, PaymentMessage, PaymentPayload, PaymentRequired, PaymentRequirements,
   RequiredMessage, Settlement, SettlementPhase, VerifyResult,
 } from "./types.js";
 
 export interface ExecutionOptions<T> {
   version?: 1 | 2;
+  requestEvidence?: HttpRequestEvidence;
+  bindPayment?: (payment: PaymentPayload) => void | Promise<void>;
   amount?: (value: T, requirements: PaymentRequirements) => string | Promise<string>;
   shouldSettle?: (value: T) => boolean;
 }
 
+/**
+ * `retry` marks terms the client is expected to answer with a corrected payment, such as a
+ * quote or a channel correction. Without it, a submitted payment was refused.
+ */
 export type ExecutionResult<T> =
-  | { status: "required"; required: RequiredMessage; settlement?: Settlement }
+  | { status: "required"; required: RequiredMessage; settlement?: Settlement; retry?: true }
   | { status: "ok"; value: T; settlement: Settlement }
   | { status: "operation"; settlement: Settlement }
   | { status: "unsettled"; value: T };
 
-function withoutBatchCorrection(requirements: PaymentRequirements): PaymentRequirements {
-  if (requirements.scheme !== "batch-settlement" || !requirements.extra) return requirements;
-  const { channelState: _channel, voucherState: _voucher, recentBlockhash: _blockhash,
-    lastValidBlockHeight: _height, recentSlot: _slot, maxClaimChannels: _claims,
-    maxSettleChannels: _settles, ...extra } = requirements.extra;
-  return { ...requirements, extra };
+export interface ResourceServerOptions {
+  /** Receives facilitator extension outcomes. They are for the server only and never reach the buyer. Errors thrown here are ignored. */
+  onExtensionResponses?: (responses: JsonObject, payment: PaymentPayload) => void;
+  /** Extension `info` fields that change with every challenge, in addition to the built-in ones. */
+  dynamicExtensionFields?: Readonly<Record<string, readonly string[]>>;
 }
 
 export class ResourceServer {
   readonly registry = new MechanismRegistry();
   private readonly extensionValidators: ((required: PaymentRequired, payment: PaymentPayload) => void)[] = [];
-  constructor(private readonly facilitator: FacilitatorPort, private readonly networks = new LegacyNetworks()) {}
+  private readonly dynamicFields: Readonly<Record<string, readonly string[]>>;
+  private readonly onExtensionResponses: ResourceServerOptions["onExtensionResponses"];
+
+  constructor(
+    private readonly facilitator: FacilitatorPort, private readonly networks = new LegacyNetworks(),
+    options: ResourceServerOptions = {},
+  ) {
+    this.dynamicFields = { ...dynamicExtensionFields, ...Object.fromEntries(Object.entries(options.dynamicExtensionFields ?? {})
+      .map(([name, fields]) => [name, [...(dynamicExtensionFields[name] ?? []), ...fields]])) };
+    this.onExtensionResponses = options.onExtensionResponses;
+  }
+
+  private withoutExtensionResponses<T extends { extensionResponses?: JsonObject }>(result: T, payment: PaymentPayload): Omit<T, "extensionResponses"> {
+    const { extensionResponses, ...rest } = result;
+    if (extensionResponses) {
+      try { this.onExtensionResponses?.(extensionResponses, payment); } catch { /* A reporting hook must not change the payment result. */ }
+    }
+    return rest;
+  }
 
   register(mechanism: Mechanism): this {
     this.registry.register(mechanism);
@@ -52,29 +78,45 @@ export class ResourceServer {
     return version === 1 ? toLegacyRequired(message, this.networks) : message;
   }
 
+  async prepareRequired(input: RequiredMessage): Promise<RequiredMessage> {
+    if (input.x402Version !== 2) return input;
+    const accepts = await Promise.all(input.accepts.map(async (item) => {
+      const { mechanism } = this.registry.resolve(item);
+      return await mechanism.prepareRequired?.(item) ?? item;
+    }));
+    return { ...input, accepts };
+  }
+
   private bind(input: PaymentMessage, required: PaymentRequired): PaymentPayload {
-    const payment = parsePayment(input);
-    if (payment.x402Version === 2) {
-      const match = required.accepts.find((item) => matchesNearIntents(payment, item) || equalRequirements(
-        withoutBatchCorrection(item), withoutBatchCorrection(payment.accepted),
-      ));
+    const parsed = parsePayment(input);
+    if (parsed.x402Version === 2) {
+      let payment = parsed;
+      const match = required.accepts.find((item) => {
+        const { mechanism } = this.registry.resolve(item);
+        payment = { ...parsed, accepted: alignDefaults(parsed.accepted, item, mechanism) };
+        return matchesNearIntents(payment, item) || matchesDynamicRequirements(payment.accepted, item, mechanism.dynamicExtra ?? []) ||
+          equalRequirements(withoutBatchCorrection(item), withoutBatchCorrection(payment.accepted));
+      });
       if (!match) throw new PaymentError("invalid_payment_requirements");
       if (payment.resource && payment.resource.url !== required.resource.url) throw new PaymentError("invalid_resource");
-      validateExtensionEcho(required.extensions, payment.extensions);
+      validateExtensionEcho(required.extensions, payment.extensions, this.dynamicFields);
       for (const validate of this.extensionValidators) validate(required, payment);
-      const accepted = match.scheme === "batch-settlement" || isNearIntents(match) ? payment.accepted : match;
-      boundPayment(payment, match.scheme === "batch-settlement" ? accepted : match, isNearIntents(match));
+      const { mechanism } = this.registry.resolve(match);
+      const dynamic = mechanism.dynamicExtra ?? [];
+      const accepted = dynamic.length ? withDynamicRequirements(match, payment.accepted, dynamic)
+        : match.scheme === "batch-settlement" || isNearIntents(match) ? payment.accepted : match;
+      mechanism.validatePaymentBinding?.(payment, accepted);
+      boundPayment(payment, match.scheme === "batch-settlement" ? accepted : match, isNearIntents(match), dynamic);
       return { ...payment, resource: required.resource, accepted };
     }
+    const payment = parsed;
     const network = this.networks.normalize(payment.network);
-    const matches = required.accepts.filter((item) => item.scheme === payment.scheme && item.network === network);
-    if (matches.length !== 1) throw new PaymentError("invalid_payment_requirements");
-    return {
-      x402Version: 2,
-      resource: required.resource,
-      accepted: matches[0]!,
-      payload: payment.payload,
-    };
+    // A version 1 payment names only its scheme and network. The mechanism checks that it pays the first match.
+    const match = required.accepts.find((item) => item.scheme === payment.scheme && item.network === network);
+    if (!match) throw new PaymentError("invalid_payment_requirements");
+    const bound: PaymentPayload = { x402Version: 2, resource: required.resource, accepted: match, payload: payment.payload };
+    for (const validate of this.extensionValidators) validate(required, bound);
+    return bound;
   }
 
   async execute<T>(
@@ -84,9 +126,9 @@ export class ResourceServer {
     options: ExecutionOptions<T> = {},
   ): Promise<ExecutionResult<T>> {
     const version = options.version ?? 2;
-    const ask = (reason: string, settlement?: Settlement): ExecutionResult<T> => ({
+    const ask = async (reason: string, settlement?: Settlement): Promise<ExecutionResult<T>> => ({
       status: "required",
-      required: this.required(required, version, reason),
+      required: await this.prepareRequired(this.required(required, version, reason)),
       ...(settlement === undefined ? {} : { settlement }),
     });
     if (!input) return ask("Payment required");
@@ -101,38 +143,58 @@ export class ResourceServer {
       ? required.accepts.find((item) => matchesNearIntents(payment, item)) ?? payment.accepted
       : payment.accepted;
     const { context, mechanism } = this.registry.resolve(requirements);
+    try {
+      if (mechanism.requiresResourceBinding?.includes(context.method) && !options.bindPayment) {
+        throw new PaymentError("request_binding_unavailable");
+      }
+      await options.bindPayment?.(payment);
+    } catch (error) {
+      if (error instanceof PaymentError) return ask(error.code);
+      throw error;
+    }
     let verification: VerifyResult | undefined;
+    const networkName = (network: string): string => version === 1 ? this.networks.name(network as Network) : network;
     const settle = async (phase: SettlementPhase, amount?: string): Promise<Settlement> => {
       const terms = amount === undefined || requirements.scheme === "auth-capture" ? requirements : { ...requirements, amount };
-      const prepared = await mechanism.prepareSettlement?.({
-        ...context, payment, phase, ...(verification ? { verification } : {}), ...(amount === undefined ? {} : { amount }),
-      }) ?? payment;
-      boundPayment(prepared, requirements, isNearIntents(requirements));
-      const result = await this.facilitator.settle(prepared, terms, {
-        phase, version, ...(amount === undefined ? {} : { amount }),
-      });
+      const refused = (error: unknown, transaction = ""): Settlement => {
+        if (!(error instanceof PaymentError)) throw error;
+        return { success: false, transaction, network: networkName(requirements.network), errorReason: error.code };
+      };
+      let prepared: PaymentPayload;
+      try {
+        prepared = await mechanism.prepareSettlement?.({
+          ...context, payment, phase, ...(verification ? { verification } : {}), ...(amount === undefined ? {} : { amount }),
+        }) ?? payment;
+        boundPayment(prepared, requirements, isNearIntents(requirements), mechanism.dynamicExtra);
+      } catch (error) { return refused(error); }
+      const submit = async (): Promise<Settlement> => this.withoutExtensionResponses(await this.facilitator.settle(prepared, terms, {
+        phase, version, ...(options.requestEvidence ? { requestEvidence: options.requestEvidence } : {}), ...(amount === undefined ? {} : { amount }),
+      }), payment);
+      let result = await submit();
+      if (result.errorReason === "settlement_pending" && result.transaction) {
+        // Facilitators answer a repeated request with the outcome of the transaction they already sent.
+        const again = await submit().catch(() => undefined);
+        if (again && (again.success || again.transaction === result.transaction)) result = again;
+      }
       if (result.success && mechanism.validateSettlement) {
         try { await mechanism.validateSettlement({ ...context, payment: prepared, phase }, result); }
-        catch (error) {
-          if (!(error instanceof PaymentError)) throw error;
-          return { success: false, transaction: "", network: requirements.network, errorReason: error.code };
-        }
+        catch (error) { return refused(error, result.transaction); }
       }
-      return result;
+      return { ...result, network: networkName(result.network || requirements.network) };
     };
     const cancelDeferred = async (): Promise<boolean> => await mechanism.cancelSettlement?.({
       ...context, payment, phase: "cancel", amount: "0",
     }) ?? false;
     let first: Settlement | undefined;
     if (context.flow === "authorization") {
-      const verified = await this.facilitator.verify(payment, requirements, version);
+      const verified: VerifyResult = this.withoutExtensionResponses(await this.facilitator.verify(payment, requirements, version, options.requestEvidence), payment);
       if (!verified.isValid) {
         const reason = verified.invalidReason ?? "Payment verification failed";
         if (requirements.scheme === "batch-settlement" && verified.extra?.channelState && verified.extra.voucherState) {
           const corrected = { ...required, accepts: required.accepts.map((item) =>
             equalRequirements(withoutBatchCorrection(item), withoutBatchCorrection(requirements))
               ? { ...item, extra: { ...item.extra, channelState: verified.extra!.channelState, voucherState: verified.extra!.voucherState } } : item) };
-          return { status: "required", required: this.required(corrected, version, reason) };
+          return { status: "required", required: this.required(corrected, version, reason), retry: true };
         }
         return ask(reason);
       }
@@ -144,7 +206,7 @@ export class ResourceServer {
           const quoted = applyNearIntentsQuote(requirements, first);
           return { status: "required", required: this.required({ ...required,
             accepts: required.accepts.map((item) => item === requirements ? quoted : item),
-          }, version, "requirements_unresolved") };
+          }, version, "requirements_unresolved"), retry: true };
         } catch (error) {
           if (!(error instanceof PaymentError)) throw error;
           return ask(error.code);
@@ -169,6 +231,7 @@ export class ResourceServer {
     try {
       value = await run();
     } catch (error) {
+      if (context.flow === "upfront") throw new ChargedOperationError(first!, error);
       await recover();
       throw error;
     }
@@ -203,7 +266,11 @@ export class ResourceServer {
       return { status: "ok", value, settlement: first };
     }
     const settlement = await settle("charge", amount);
-    if (!settlement.success) return ask(settlement.errorReason ?? "Payment settlement failed", settlement);
-    return { status: "ok", value, settlement };
+    if (settlement.success) return { status: "ok", value, settlement };
+    // The buyer gets a refused response, so return the deposit unless this charge, or an identical one, may still land.
+    if (!["settlement_pending", "duplicate_settlement", outcomeUnknown].includes(settlement.errorReason ?? "")) {
+      await recover().catch(() => { /* The refused charge is what the buyer needs to know. */ });
+    }
+    return ask(settlement.errorReason ?? "Payment settlement failed", settlement);
   }
 }

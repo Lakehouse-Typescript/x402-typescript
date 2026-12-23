@@ -1,7 +1,8 @@
+import { withoutBatchCorrection } from "./corrections.js";
 import { PaymentError } from "./errors.js";
 import { LegacyNetworks, legacyResource, normalizeLegacyRequirements, toLegacyPayment } from "./legacy.js";
 import { MechanismRegistry } from "./registry.js";
-import { canonical, compareAmounts, isObject, isPaymentAmount, parseRequired } from "./validation.js";
+import { canonical, compareAmounts, equalRequirements, isObject, isPaymentAmount, parseRequired } from "./validation.js";
 import type {
   CreateContext, JsonObject, Mechanism, PaymentMessage, PaymentPayload, PaymentRequired, RequiredMessage, ResourceInfo, Settlement,
 } from "./types.js";
@@ -56,9 +57,32 @@ export class PaymentClient {
     }
   }
 
-  async create(input: RequiredMessage | unknown): Promise<PaymentMessage> {
-    const required = parseRequired(input);
-    const candidates: { context: CreateContext; mechanism: Mechanism }[] = [];
+  /**
+   * Creates the payment that answers a refusal carrying the channel's current state. Returns nothing when the refusal
+   * is about something else, changes the terms, or carries a correction that the mechanism cannot prove.
+   * Transports call this at most once per request.
+   */
+  async correct(
+    refused: PaymentMessage, required: RequiredMessage, verifiedRequestBindings?: readonly { profile: string; hash: string }[],
+  ): Promise<PaymentMessage | undefined> {
+    if (refused.x402Version !== 2 || required.x402Version !== 2 || refused.accepted.scheme !== "batch-settlement" ||
+        !["deposit", "voucher"].includes(String(refused.payload.type)) ||
+        (refused.resource && refused.resource.url !== required.resource.url)) return undefined;
+    const original = withoutBatchCorrection(refused.accepted);
+    const corrected = required.accepts.find((item) =>
+      isObject(item.extra?.channelState) && equalRequirements(withoutBatchCorrection(item), original));
+    if (!corrected) return undefined;
+    try {
+      return await this.create({ ...required, accepts: [corrected] }, verifiedRequestBindings);
+    } catch (error) {
+      if (error instanceof PaymentError) return undefined;
+      throw error;
+    }
+  }
+
+  async create(input: RequiredMessage | unknown, verifiedRequestBindings?: readonly { profile: string; hash: string }[]): Promise<PaymentMessage> {
+    const required = parseRequired(input, { skipUnreadable: true });
+    const candidates: { context: CreateContext; mechanism: Mechanism }[] = [], refusals = new Set<string>();
     for (const item of required.accepts) {
       try {
         const requirements = required.x402Version === 1
@@ -75,13 +99,16 @@ export class PaymentClient {
             ...context,
             resource,
             version: required.x402Version,
+            ...(verifiedRequestBindings ? { verifiedRequestBindings } : {}),
             ...(required.x402Version === 2 && required.extensions !== undefined ? { extensions: required.extensions } : {}),
           },
         });
       } catch (error) {
         if (!(error instanceof PaymentError)) throw error;
+        refusals.add(error.code);
       }
     }
+    if (refusals.size === 1 && refusals.has("unsupported_payment_splits") && !candidates.length) throw new PaymentError("unsupported_payment_splits");
     candidates.sort((a, b) => Number(a.context.flow !== "authorization") - Number(b.context.flow !== "authorization"));
     for (const { context, mechanism } of candidates) {
       if (!await this.options.policy(context)) continue;

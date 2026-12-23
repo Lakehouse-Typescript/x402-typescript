@@ -1,7 +1,7 @@
 import { PaymentError } from "./errors.js";
 import { canonical, isObject } from "./validation.js";
 import type {
-  CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, SettleContext, Settlement,
+  CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, SettleContext, Settlement, VerifyContext,
 } from "./types.js";
 
 export type ProofMode = "signature" | "commitment" | "instrument";
@@ -120,6 +120,11 @@ export function transactionProof(options: ProofOptions): Mechanism {
     if (typeof selected !== "string" || !network.modes.includes(selected as ProofMode)) {
       throw new PaymentError("invalid_exact_transaction_proof_binding_mode");
     }
+    const memo = extra.depositMemo;
+    if ((memo !== undefined && (selected !== "instrument" || typeof memo !== "string" || !network.canonicalMemo ||
+        network.canonicalMemo(memo) !== memo)) || (selected === "instrument" && network.requiresMemo && memo === undefined)) {
+      throw new PaymentError("invalid_exact_transaction_proof_credential");
+    }
     if (selected !== "instrument" && requirements.maxTimeoutSeconds !== maxTimeoutSeconds) {
       throw new PaymentError("invalid_exact_transaction_proof_max_timeout");
     }
@@ -143,7 +148,7 @@ export function transactionProof(options: ProofOptions): Mechanism {
     const signature = await network.sign(proofBinding(requirements, network, { transactionId, payer }));
     return { payload: { transactionId, payer, signature } };
   }
-  async function settle({ requirements, payment }: SettleContext): Promise<Settlement> {
+  async function assess({ requirements, payment }: SettleContext, consume: boolean): Promise<Settlement> {
     const selected = mode(requirements);
     const payload = payment.payload;
     if (typeof payload.transactionId !== "string") throw new PaymentError("invalid_exact_transaction_proof_payload");
@@ -166,7 +171,7 @@ export function transactionProof(options: ProofOptions): Mechanism {
       expectedCommitment = await commitment(requirements, network, payload.secret);
     } else {
       expires = await network.instrumentExpiry?.(requirements);
-      if (expires === undefined || expires < now()) throw new PaymentError("invalid_exact_transaction_proof_credential");
+      if (expires === undefined || !Number.isSafeInteger(expires) || expires < now()) throw new PaymentError("invalid_exact_transaction_proof_credential");
     }
     const transaction = await network.transaction(transactionId, requirements);
     if (!transaction) throw new PaymentError("invalid_exact_transaction_proof_transaction_not_found");
@@ -182,7 +187,9 @@ export function transactionProof(options: ProofOptions): Mechanism {
     const asset = network.canonicalAsset(requirements.asset);
     const matching = transaction.transfers.filter((transfer) =>
       network.canonicalAsset(transfer.asset) === asset && network.canonicalAddress(transfer.to) === receiver &&
-      (payer === undefined || network.canonicalAddress(transfer.from) === payer));
+      (payer === undefined || network.canonicalAddress(transfer.from) === payer) &&
+      (selected !== "instrument" || requirements.extra?.depositMemo === undefined ||
+        (transfer.memo !== undefined && network.canonicalMemo!(transfer.memo) === requirements.extra.depositMemo)));
     if (!matching.length) throw new PaymentError("invalid_exact_transaction_proof_transfer_mismatch");
     const transfer = matching.find((item) => BigInt(item.amount) >= BigInt(requirements.amount));
     if (!transfer) throw new PaymentError("invalid_exact_transaction_proof_insufficient_amount");
@@ -193,12 +200,19 @@ export function transactionProof(options: ProofOptions): Mechanism {
     const key = selected === "instrument"
       ? [requirements.network, receiver, requirements.extra?.depositMemo].filter((part) => part !== undefined).join(":")
       : [requirements.network, transactionId, receiver, ...(selected === "signature" ? [payer] : [])].join(":");
-    if (!await store.claim(key, expires + 1)) throw new PaymentError("duplicate_settlement");
+    if (consume && !await store.claim(key, expires + skew + 1)) throw new PaymentError("duplicate_settlement");
     return { success: true, transaction: transactionId, network: requirements.network, payer };
   }
   return {
     scheme: "exact", network: network.network, defaultMethod: "transaction-proof",
     methods: { "transaction-proof": { defaultFlow: "upfront", flows: ["upfront"] } },
-    create, settle,
+    supportedExtra: { "transaction-proof": { "transaction-proof": { bindingModes: [...network.modes], maxTimeoutSeconds } } },
+    create,
+    async verify(context: VerifyContext) {
+      const result = await assess(context, false);
+      return result.success ? { isValid: true, ...(result.payer ? { payer: result.payer } : {}) }
+        : { isValid: false, ...(result.errorReason ? { invalidReason: result.errorReason } : {}) };
+    },
+    settle: (context) => assess(context, true),
   };
 }

@@ -69,8 +69,11 @@ test("Aptos exact signs and settles BCS transfers with and without a fee payer",
 });
 
 test("Aptos rejects invalid signatures, gas limits, chain IDs and transfer effects", async () => {
-  const { buyer, facilitator, calls } = setup();
+  const { buyer, facilitator, calls, transport } = setup();
   const payment = await buyer.create(challenge(base));
+  transport.balance = async () => 12_344n;
+  assert.equal((await facilitator.verify(payment, base)).invalidReason, "insufficient_funds");
+  transport.balance = async () => 1_000_000n;
   const invalid = structuredClone(payment);
   const bytes = Buffer.from(payment.payload.transaction, "base64");
   bytes[bytes.length - 1] ^= 1;
@@ -145,4 +148,32 @@ test("Aptos REST transport uses BCS submission and validates responses", async (
   await transport.simulate(new Uint8Array([1]));
   await transport.submit(new Uint8Array([2]));
   assert.equal(requests.at(-1).init.headers["content-type"], "application/x.aptos.signed_transaction+bcs");
+});
+
+test("Aptos accepts wallet gas limits and node clock differences", async () => {
+  const sign = (terms, gas) => {
+    const payload = new TransactionPayloadEntryFunction(EntryFunction.build("0x1::primary_fungible_store", "transfer",
+      [parseTypeTag("0x1::fungible_asset::Metadata")], [AccountAddress.from(asset), AccountAddress.from(recipient), new U64(12345n)]));
+    const raw = new RawTransaction(AccountAddress.from(sender), 7n, payload, gas, 100n, 1_800_000_060n, new ChainId(2));
+    const transaction = new SimpleTransaction(raw, terms.extra ? AccountAddress.from(feePayer) : undefined);
+    const bytes = generateSignedTransaction({ transaction, senderAuthenticator: payer.signTransactionWithAuthenticator(transaction),
+      ...(terms.extra ? { feePayerAuthenticator: new AccountAuthenticatorNoAccountAuthenticator() } : {}) });
+    return { x402Version: 2, accepted: terms, payload: { transaction: Buffer.from(bytes).toString("base64") } };
+  };
+  const { buyer, facilitator, calls } = setup(), sponsored = { ...base, extra: { feePayer } };
+  assert.equal((await facilitator.verify(sign(base, 200_000n), base)).invalidReason, undefined);
+  assert.equal((await facilitator.verify(sign(sponsored, 200_000n), sponsored)).invalidReason, "invalid_exact_aptos_payload_transaction");
+  const payment = await buyer.create(challenge(base));
+  calls.timestamp -= 3;
+  assert.equal((await facilitator.verify(payment, base)).invalidReason, undefined);
+  calls.timestamp -= 60;
+  assert.equal((await facilitator.verify(payment, base)).invalidReason, "invalid_exact_aptos_payload_expiration");
+});
+
+test("Aptos rejects payment splits", async () => {
+  const { buyer, facilitator } = setup();
+  const payment = await buyer.create(challenge(base));
+  const split = { ...base, extra: { splits: [{ payTo: recipient, amount: "1" }] } };
+  assert.equal((await facilitator.verify({ ...payment, accepted: split }, split)).invalidReason, "unsupported_payment_splits");
+  await assert.rejects(buyer.create(challenge(split)), { code: "unsupported_payment_splits" });
 });

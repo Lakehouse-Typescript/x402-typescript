@@ -1,0 +1,50 @@
+{
+  "name": "@x402-typescript/starknet",
+  "version": "0.1.0",
+  "description": "Starknet exact payment mechanisms",
+  "keywords": [
+    "x402",
+    "payments",
+    "starknet"
+  ],
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/Lakehouse-Typescript/x402-typescript#readme",
+  "bugs": "https://github.com/Lakehouse-Typescript/x402-typescript/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/x402-typescript.git",
+    "directory": "packages/starknet"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@x402-typescript/core": ">=0.1.0",
+    "starknet": ">=11.14.2"
+  }
+}

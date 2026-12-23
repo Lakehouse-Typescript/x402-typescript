@@ -78,7 +78,7 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
     const txid = payment.txID(), key = "algorand:" + options.network + ":" + txid;
     const previouslySubmitted = reconcile && await store.reference(key) === txid;
     await params();
-    const round = await options.transport.round(), window = BigInt(maxRounds(req));
+    const round = await options.transport.round();
     const ungrouped = group.map(({ txn }) => {
       const copy = decodeUnsignedTransaction(encodeUnsignedTransaction(txn));
       delete copy.group;
@@ -90,7 +90,7 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
     for (const [index, item] of group.entries()) {
       const tx = item.txn;
       if (!same(tx.genesisHash, genesisBytes) || tx.firstValid > round + 1n || (!previouslySubmitted && tx.lastValid < round) ||
-          tx.lastValid < tx.firstValid || tx.lastValid - tx.firstValid > window || tx.lastValid - round > window + 1n ||
+          tx.lastValid < tx.firstValid || tx.lastValid - tx.firstValid > 1000n ||
           ((group.length > 1 || tx.group) && !same(tx.group, groupId))) return fail("group");
       const isSigned = !!(item.sig || item.msig || item.lsig || item.pqsig);
       if (tx.sender.toString() === feeAddress && t.feePayer !== feeAddress) return fail("fee_payer");
@@ -109,7 +109,8 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
       for (const index of feeIndexes) result[index] = await sign(feeSigner!, group[index]!.txn);
       return result;
     }
-    return { signedGroup, txid, payer: payment.sender.toString(), expired: group.some(({ txn }) => txn.lastValid < round) };
+    const retention = Math.ceil(Math.max(0, Number(payment.lastValid - round) + 2) * roundDuration * 2 / 1000);
+    return { signedGroup, txid, retention, payer: payment.sender.toString(), expired: group.some(({ txn }) => txn.lastValid < round) };
   }
 
   async function confirm(txid: string): Promise<"confirmed" | "pending" | "failed"> {
@@ -166,7 +167,7 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
     },
     async settle(context) {
       const checked = await check(context, true), key = "algorand:" + options.network + ":" + checked.txid;
-      const until = Math.floor(Date.now() / 1000) + context.requirements.maxTimeoutSeconds + 120;
+      const until = Math.floor(Date.now() / 1000) + Math.max(context.requirements.maxTimeoutSeconds, checked.retention) + 120;
       const claim = await store.claim(key, Math.floor(Date.now() / 1000), until);
       if (!claim) {
         const resumed = await store.resume(key, Math.floor(Date.now() / 1000));

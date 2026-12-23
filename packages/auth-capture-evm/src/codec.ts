@@ -15,7 +15,25 @@ export const deployments = {
 export function fail(reason: string): never { throw new PaymentError("invalid_auth_capture_evm_" + reason); }
 export const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const tuple = "(address operator,address payer,address receiver,address token,uint120 maxAmount,uint48 preApprovalExpiry,uint48 authorizationExpiry,uint48 refundExpiry,uint16 minFeeBps,uint16 maxFeeBps,address feeReceiver,uint256 salt)";
+const escrowErrors = [
+  "error InvalidSender(address,address)", "error ZeroAmount()", "error AmountOverflow(uint256,uint256)", "error ExceedsMaxAmount(uint256,uint256)",
+  "error AfterPreApprovalExpiry(uint48,uint48)", "error InvalidExpiries(uint48,uint48,uint48)", "error FeeBpsOverflow(uint16)",
+  "error InvalidFeeBpsRange(uint16,uint16)", "error FeeBpsOutOfRange(uint16,uint16,uint16)", "error FeeAmountOutOfRange(uint256,uint256,uint256)",
+  "error ZeroFeeReceiver()", "error InvalidFeeReceiver(address,address)", "error InvalidCollectorForOperation()", "error TokenCollectionFailed()",
+  "error PaymentAlreadyCollected(bytes32)", "error AfterAuthorizationExpiry(uint48,uint48)", "error InsufficientAuthorization(bytes32,uint256,uint256)",
+  "error ZeroAuthorization(bytes32)", "error AfterRefundExpiry(uint48,uint48)", "error RefundExceedsCapture(uint256,uint256)",
+];
+export const revertReasons: Readonly<Record<string, string>> = {
+  AfterPreApprovalExpiry: "authorization_expired", InvalidExpiries: "deadline_ordering", ExceedsMaxAmount: "amount_mismatch",
+  PaymentAlreadyCollected: "payment_already_collected", TokenCollectionFailed: "token_collection_failed", InvalidCollectorForOperation: "collector",
+  InvalidSender: "operator_mismatch", ZeroAmount: "amount_mismatch", AmountOverflow: "amount_overflow", FeeBpsOverflow: "fee_bps",
+  InvalidFeeBpsRange: "fee_bps_range", FeeBpsOutOfRange: "fee_bps_out_of_range", FeeAmountOutOfRange: "fee_bps_out_of_range",
+  ZeroFeeReceiver: "zero_fee_receiver", InvalidFeeReceiver: "fee_receiver", AfterAuthorizationExpiry: "capture_deadline_expired",
+  InsufficientAuthorization: "insufficient_authorization", ZeroAuthorization: "zero_authorization", AfterRefundExpiry: "refund_deadline_expired",
+  RefundExceedsCapture: "refund_exceeds_capture",
+};
 export const escrowAbi = parseAbi([
+  ...escrowErrors,
   `function authorize(${tuple} paymentInfo,uint256 amount,address tokenCollector,bytes collectorData)`,
   `function charge(${tuple} paymentInfo,uint256 amount,address tokenCollector,bytes collectorData,uint256 feeAmount,address feeReceiver)`,
   `function capture(${tuple} paymentInfo,uint256 amount,uint256 feeAmount,address feeReceiver)`,
@@ -26,6 +44,7 @@ export const escrowAbi = parseAbi([
   "function getHash(" + tuple + " paymentInfo) view returns (bytes32)",
 ] as string[]);
 export const escrowV10Abi = parseAbi([
+  ...escrowErrors,
   `function charge(${tuple} paymentInfo,uint256 amount,address tokenCollector,bytes collectorData,uint16 feeBps,address feeReceiver)`,
   `function capture(${tuple} paymentInfo,uint256 amount,uint16 feeBps,address feeReceiver)`,
 ] as string[]);
@@ -34,6 +53,7 @@ export interface Terms {
   escrow: Address; collector: Address; refundCollector: Address; legacy: boolean;
   operator: Address; authorizer: Address; captureDeadline: number; refundDeadline: number;
   minFeeBps: number; maxFeeBps: number; feeReceiver: Address; flow: "escrow" | "authorization"; deferred: boolean;
+  operatorType: "delegated" | "custom";
 }
 export interface PaymentInfo {
   operator: Address; payer: Address; receiver: Address; token: Address; maxAmount: string;
@@ -47,14 +67,17 @@ function integer(value: unknown, max: number): number {
 export function readTerms(req: PaymentRequirements): Terms {
   const x = req.extra ?? {}, network = req.network;
   chainId({ network } as PaymentRequirements);
-  if (req.scheme !== "auth-capture" || typeof x.name !== "string" || !x.name || typeof x.version !== "string" || !x.version ||
-      (x.operatorType !== undefined && x.operatorType !== "delegated") ||
-      (x.policy !== undefined && !eq(address(x.policy), zeroAddress)) || x.autoCapture === true) return fail("extra");
+  const operatorType = x.operatorType ?? "delegated";
+  if (operatorType !== "delegated" && operatorType !== "custom") return fail("unsupported_operator_type");
+  if (x.autoCapture === true) return fail("unsupported_payment_flow");
+  if (req.scheme !== "auth-capture") return fail("scheme");
+  if (typeof x.name !== "string" || !x.name || typeof x.version !== "string" || !x.version) return fail("extra");
+  if (x.policy !== undefined && !eq(address(x.policy), zeroAddress)) return fail("policy");
   const legacy = x.authCaptureEscrow !== undefined && eq(address(x.authCaptureEscrow), deployments.v10.escrow);
   const set = legacy ? deployments.v10 : deployments.v11;
   if (x.authCaptureEscrow !== undefined && !eq(address(x.authCaptureEscrow), set.escrow)) return fail("extra");
   const method = x.assetTransferMethod ?? "eip3009";
-  if (method !== "eip3009" && method !== "permit2") return fail("extra");
+  if (method !== "eip3009" && method !== "permit2") return fail("unsupported_asset_transfer_method");
   const flow = x.paymentFlow ?? "escrow";
   if (flow !== "escrow" && flow !== "authorization") return fail("unsupported_payment_flow");
   if (x.captureMode !== undefined && (flow !== "escrow" || !["sync", "deferred"].includes(String(x.captureMode)))) return fail("extra");
@@ -63,13 +86,14 @@ export function readTerms(req: PaymentRequirements): Terms {
   const operator = address(x.captureAuthorizer), authorizer = x.receiverAuthorizer === undefined ? zeroAddress : address(x.receiverAuthorizer);
   const feeReceiver = address(x.feeRecipient);
   if (eq(operator, zeroAddress) || minFeeBps > maxFeeBps || (maxFeeBps > 0 && eq(feeReceiver, zeroAddress)) ||
-      refundDeadline < captureDeadline || (flow === "authorization" && eq(authorizer, zeroAddress)) ||
-      (eq(authorizer, zeroAddress) && x.captureMode !== "deferred")) return fail("extra");
+      (flow === "escrow" && (eq(authorizer, zeroAddress) || operatorType === "custom") && x.captureMode !== "deferred")) return fail("extra");
+  if (flow === "authorization" && eq(authorizer, zeroAddress)) return fail("missing_receiver_authorizer");
+  if (refundDeadline < captureDeadline) return fail("deadline_ordering");
   const amount = uint(req.amount);
-  if (!amount || amount >= 1n << 120n) return fail("amount");
+  if (!amount || amount >= 1n << 120n) return fail(amount ? "amount_overflow" : "amount_mismatch");
   address(req.asset); address(req.payTo);
   return { escrow: set.escrow, collector: set[method], refundCollector: set.refund, legacy, operator, authorizer,
-    captureDeadline, refundDeadline, minFeeBps, maxFeeBps, feeReceiver, flow, deferred: x.captureMode === "deferred" };
+    captureDeadline, refundDeadline, minFeeBps, maxFeeBps, feeReceiver, flow, deferred: x.captureMode === "deferred", operatorType };
 }
 const paymentTag = keccak256(stringToHex("PaymentInfo(address operator,address payer,address receiver,address token,uint120 maxAmount,uint48 preApprovalExpiry,uint48 authorizationExpiry,uint48 refundExpiry,uint16 minFeeBps,uint16 maxFeeBps,address feeReceiver,uint256 salt)"));
 const bindingTag = keccak256(stringToHex("x402AuthCaptureSaltBinding(address receiverAuthorizer,address policy,uint256 saltNonce)"));
@@ -87,8 +111,9 @@ export function checkSalt(t: Terms, salt: Hex, nonce: unknown): Hex | undefined 
     if (nonce !== undefined) return fail("payload_format");
     return undefined;
   }
+  if (nonce === undefined) return fail("payload_format");
   const n = hex(nonce, 32);
-  if (!eq(salt, saltBinding(t.authorizer, n))) return fail("nonce_mismatch");
+  if (!eq(salt, saltBinding(t.authorizer, n))) return fail("salt_binding_mismatch");
   return n;
 }
 export function makeInfo(req: PaymentRequirements, t: Terms, payer: Address, expiry: number, salt: Hex): PaymentInfo {
@@ -108,7 +133,7 @@ export function infoHash(network: Network, escrow: Address, i: PaymentInfo, paye
 export function parseInfo(value: unknown): PaymentInfo {
   if (!isObject(value)) return fail("payload_format");
   const maxAmount = value.maxAmount;
-  if (uint(maxAmount) >= 1n << 120n) return fail("amount");
+  if (uint(maxAmount) >= 1n << 120n) return fail("amount_overflow");
   return { operator: address(value.operator), payer: address(value.payer), receiver: address(value.receiver), token: address(value.token),
     maxAmount: maxAmount as string, preApprovalExpiry: integer(value.preApprovalExpiry, 2 ** 48 - 1),
     authorizationExpiry: integer(value.authorizationExpiry, 2 ** 48 - 1), refundExpiry: integer(value.refundExpiry, 2 ** 48 - 1),

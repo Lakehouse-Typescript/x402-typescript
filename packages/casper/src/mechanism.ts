@@ -3,7 +3,7 @@ import { MemorySettlementStore, PaymentError, randomHex } from "@x402-typescript
 import type { Mechanism, Network, PaymentRequirements, SettleContext, SettlementStore, VerifyContext } from "@x402-typescript/core";
 import { address, casperAccount, casperExactDigest, casperUptoDigest, fail, hex, uint, verifyCasperSignature } from "./crypto.js";
 import type { CasperAuthorization, CasperAuthorizationSigner, CasperPermit } from "./crypto.js";
-import { casperAllowanceKey, casperBalanceKey, casperNonceKey } from "./chain.js";
+import { casperAllowanceKey, casperBalanceKey, casperNonceKey, casperStateKey } from "./chain.js";
 import type { CasperCall, CasperChain, CasperContract, CasperSnapshot } from "./chain.js";
 
 export interface CasperDeployment {
@@ -38,12 +38,13 @@ function label(value: unknown): string {
 
 function seconds(value: unknown): number {
   const result = uint(value, 64);
-  if (result > BigInt(Number.MAX_SAFE_INTEGER - 120)) return fail("time");
+  if (result > BigInt(Number.MAX_SAFE_INTEGER - 3600)) return fail("time");
   return Number(result);
 }
 
 function requirements(req: PaymentRequirements, network: Network, scheme: "exact" | "upto", maximum: number) {
-  if (req.network !== network || req.scheme !== scheme || !Number.isSafeInteger(req.maxTimeoutSeconds) ||
+  const splits = req.extra?.splits;
+  if (req.network !== network || req.scheme !== scheme || (Array.isArray(splits) ? splits.length > 0 : splits !== undefined) || !Number.isSafeInteger(req.maxTimeoutSeconds) ||
       req.maxTimeoutSeconds < 1 || req.maxTimeoutSeconds > maximum) return fail("requirements");
   const asset = hex(req.asset, 32), recipient = address(req.payTo), amount = uint(req.amount);
   if (scheme === "exact" && amount === 0n) return fail("amount");
@@ -59,9 +60,9 @@ function authFrom(value: unknown): CasperAuthorization {
 
 function permitFrom(value: unknown): CasperPermit {
   const p = object(value), permitted = object(p.permitted), witness = object(p.witness);
-  return { from: address(p.from, "00"), permitted: { token: address(permitted.token, "01"), amount: String(uint(permitted.amount)) },
-    spender: address(p.spender, "01"), nonce: String(uint(p.nonce)), deadline: String(seconds(p.deadline)),
-    witness: { to: address(witness.to), facilitator: address(witness.facilitator, "00"), validAfter: String(seconds(witness.validAfter)) } };
+  return { from: address(p.from), permitted: { token: address(permitted.token), amount: String(uint(permitted.amount)) },
+    spender: address(p.spender), nonce: String(uint(p.nonce)), deadline: String(seconds(p.deadline)),
+    witness: { to: address(witness.to), facilitator: address(witness.facilitator), validAfter: String(seconds(witness.validAfter)) } };
 }
 
 function requireKey(contract: CasperContract, key: string): string {
@@ -74,12 +75,24 @@ function entries(contract: CasperContract, required: readonly string[]) {
   if (!required.every((name) => contract.entryPoints.includes(name))) return fail("contract");
 }
 
-function revertReason(reason: string): string {
-  if (/nonce.?already.?used|40503/i.test(reason)) return "permit2_invalid_nonce";
-  if (/unpaused|required.*paused|21001/i.test(reason)) return "invalid_upto_casper_permit2_paused";
-  if (/insufficient.?balance/i.test(reason)) return "insufficient_funds";
-  if (/allowance/i.test(reason)) return "permit2_allowance_required";
-  return "invalid_transaction_state";
+const reverts: readonly [number, string, string][] = [
+  [40230, "InvalidAmount", "invalid_payload"],
+  [40231, "AmountExceedsPermitted", "invalid_upto_casper_payload_settlement_exceeds_amount"],
+  [40507, "AmountExceedsPermitted", "invalid_upto_casper_payload_settlement_exceeds_amount"],
+  [40232, "UnauthorizedFacilitator", "upto_facilitator_mismatch"], [40233, "PaymentTooEarly", "permit2_not_yet_valid"],
+  [40500, "SignatureExpired", "permit2_deadline_expired"], [40501, "InvalidSignature", "invalid_permit2_signature"],
+  [40502, "InvalidSigner", "invalid_permit2_signature"], [40503, "NonceAlreadyUsed", "permit2_invalid_nonce"],
+  [21001, "UnpausedRequired", "invalid_upto_casper_permit2_paused"], [60001, "InsufficientBalance", "insufficient_funds"],
+  [60002, "InsufficientAllowance", "permit2_allowance_required"],
+  [60003, "CannotTargetSelfUser", "invalid_upto_casper_payload_self_payment"],
+];
+function revertReason(reason: string, scheme: "exact" | "upto", other = "invalid_transaction_state"): string {
+  const code = Number(/user error: (\d+)/i.exec(reason)?.[1]);
+  const found = reverts.find(([number, name]) => code === number || reason.includes(name))?.[2];
+  return found && (scheme === "upto" || found === "insufficient_funds") ? found : other;
+}
+function read<T>(run: () => T, code: string): T {
+  try { return run(); } catch { throw new PaymentError(code); }
 }
 
 function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mechanism {
@@ -120,9 +133,10 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     entries(permit, ["is_paused", "is_nonce_used", "chain_name", "permit_witness_transfer_from"]);
     entries(proxy, ["settle", "permit2"]);
     if (await options.chain.value(requireKey(permit, "chain_name"), state) !== options.network) return fail("deployment");
-    const link = requireKey(proxy, "permit2");
+    const link = proxy.namedKeys.permit2 ?? requireKey(proxy, "state");
     let linked: unknown = link;
-    if (link.startsWith("uref-")) linked = await options.chain.value(link, state);
+    if (!proxy.namedKeys.permit2) linked = await options.chain.dictionary(link, casperStateKey(1), state);
+    else if (link.startsWith("uref-")) linked = await options.chain.value(link, state);
     const normalized = typeof linked === "string" && /^(?:01)[0-9a-fA-F]{64}$/.test(linked) ? linked.slice(2).toLowerCase()
       : typeof linked === "string" ? /^(?:hash|package|contract-package)-([0-9a-fA-F]{64})$/.exec(linked)?.[1]?.toLowerCase() : undefined;
     if (normalized !== pinned.permit2) return fail("deployment");
@@ -140,46 +154,48 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     asset: string; recipient: string; name?: string; version?: string; validAfter: number; exact?: CasperAuthorization; permit?: CasperPermit };
 
   function local(context: VerifyContext, settling: boolean, requested?: string): Local {
-    const req = context.requirements, t = requirements(req, options.network, scheme, maximum);
+    const req = context.requirements, t = read(() => requirements(req, options.network, scheme, maximum), "invalid_payment_requirements");
     const payload = context.payment.payload, publicKey = payload.publicKey, signature = payload.signature;
-    if (typeof publicKey !== "string" || typeof signature !== "string") return fail("signature");
-    const payer = casperAccount(publicKey);
+    if (typeof publicKey !== "string" || typeof signature !== "string") throw new PaymentError("invalid_payload");
     const max = uint(context.payment.accepted.amount), amount = requested === undefined ? t.amount : uint(requested);
-    if (scheme === "upto" && max === 0n) return fail("amount");
-    if (amount > max || t.amount > max || (!settling && t.amount !== max) ||
-        (requested !== undefined && t.amount !== max && amount !== t.amount)) {
-      throw new PaymentError("invalid_upto_casper_payload_settlement_exceeds_amount");
-    }
     if (scheme === "exact") {
-      const exact = authFrom(payload.authorization);
+      const payer = casperAccount(publicKey), exact = authFrom(payload.authorization);
       if (!("name" in t) || exact.from !== payer || exact.to !== t.recipient || uint(exact.value) !== t.amount ||
           amount !== t.amount || !verifyCasperSignature(publicKey, signature,
             casperExactDigest(options.network, t.asset, t.name!, t.version!, exact), exact.from)) return fail("signature");
       const deadline = seconds(exact.validBefore), validAfter = seconds(exact.validAfter);
-      if (deadline <= validAfter || deadline - validAfter > req.maxTimeoutSeconds + 5) return fail("time");
+      if (deadline <= validAfter) return fail("time");
       const key = "casper:exact:" + options.network + ":" + t.asset + ":" + payer + ":" + exact.nonce;
       return { payer, deadline, validAfter, nonce: exact.nonce, key, amount, max, asset: t.asset, recipient: t.recipient,
         name: t.name, version: t.version!, exact, call: { kind: "exact", asset: t.asset, authorization: exact, publicKey, signature } };
     }
     if (!pinned || !("facilitator" in t)) return fail("deployment");
-    const permit = permitFrom(payload.permit2Authorization);
-    if (permit.witness.facilitator !== options.chain.relayerAddress) throw new PaymentError("upto_facilitator_mismatch");
-    if (permit.from !== payer || payer === t.recipient || permit.permitted.token !== "01" + t.asset ||
-        permit.spender !== "01" + pinned.proxy || permit.witness.to !== t.recipient || permit.witness.facilitator !== t.facilitator ||
-        uint(permit.permitted.amount) !== max || (!settling && t.amount !== max) ||
-        !verifyCasperSignature(publicKey, signature, casperUptoDigest(options.network, pinned.permit2, permit).digest, payer)) return fail("permit");
+    const permit = read(() => permitFrom(payload.permit2Authorization), "invalid_payload"), payer = permit.from;
+    const code = permit.permitted.token !== "01" + t.asset ? "permit2_token_mismatch"
+      : permit.witness.to !== t.recipient ? "invalid_permit2_recipient_mismatch"
+      : permit.witness.facilitator !== t.facilitator || t.facilitator !== options.chain.relayerAddress ? "upto_facilitator_mismatch"
+      : permit.spender !== "01" + pinned.proxy ? "invalid_permit2_spender"
+      : payer === t.recipient ? "invalid_upto_casper_payload_self_payment"
+      : !verifyCasperSignature(publicKey, signature, casperUptoDigest(options.network, pinned.permit2, permit).digest, payer) ? "invalid_permit2_signature"
+      : uint(permit.permitted.amount) !== max || max === 0n || (!settling && t.amount !== max) ? "permit2_amount_mismatch"
+      : amount > max || t.amount > max || (requested !== undefined && t.amount !== max && amount !== t.amount)
+        ? "invalid_upto_casper_payload_settlement_exceeds_amount" : undefined;
+    if (code) throw new PaymentError(code);
     const deadline = seconds(permit.deadline), validAfter = seconds(permit.witness.validAfter);
-    if (deadline < validAfter || deadline - validAfter > req.maxTimeoutSeconds + 5) return fail("time");
     const key = "casper:upto:" + options.network + ":" + pinned.permit2 + ":" + payer + ":" + permit.nonce;
     return { payer, deadline, validAfter, nonce: permit.nonce, key, amount, max, asset: t.asset, recipient: t.recipient, permit,
       call: { kind: "upto", proxy: pinned.proxy, permit, amount: String(amount), publicKey, signature } };
   }
 
   async function validate(value: Local, req: PaymentRequirements, state: CasperSnapshot): Promise<void> {
-    const { time } = state;
-    if (time > value.deadline || time < value.validAfter ||
-        (scheme === "exact" && (time === value.validAfter || time === value.deadline)) ||
-        value.deadline > time + req.maxTimeoutSeconds + 5) return fail("time");
+    const { time } = state, current = Math.max(time, wall());
+    if (scheme === "exact") {
+      if (time <= value.validAfter || current + 8 >= value.deadline) return fail("time");
+    } else {
+      if (time < value.validAfter) throw new PaymentError("permit2_not_yet_valid");
+      if (current > value.deadline) throw new PaymentError("permit2_deadline_expired");
+      if (current + 8 > value.deadline || value.deadline > current + req.maxTimeoutSeconds + 60) throw new PaymentError("invalid_upto_casper_payload_deadline");
+    }
     const token = await tokenContract(value.asset, state);
     entries(token, scheme === "exact" ? ["transfer_with_authorization", "balance_of"] : ["transfer_from", "balance_of", "allowance"]);
     if (scheme === "exact") {
@@ -189,7 +205,6 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     } else {
       if (!value.permit || !pinned) return fail("deployment");
       const permit = await permitContracts(state);
-      if (value.permit.witness.facilitator !== options.chain.relayerAddress) throw new PaymentError("upto_facilitator_mismatch");
       const used = await options.chain.dictionary(requireKey(permit, "used_nonces"), casperNonceKey(value.payer, uint(value.nonce)), state);
       if (used !== undefined && used !== false) throw new PaymentError("permit2_invalid_nonce");
       if (await allowance(token, value.payer, state) < value.amount) throw new PaymentError("permit2_allowance_required");
@@ -216,24 +231,26 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
   function result(value: Local, hash: string, status: Awaited<ReturnType<typeof confirm>>) {
     if (status.state === "success") return { success: true, transaction: hash, network: options.network, payer: value.payer, amount: String(value.amount) };
     return { success: false, transaction: hash, network: options.network,
-      errorReason: status.state === "pending" ? "settlement_pending" : revertReason(status.reason) };
+      errorReason: status.state === "pending" ? "settlement_pending" : revertReason(status.reason, scheme) };
   }
 
   async function simulate(prepared: Awaited<ReturnType<CasperChain["prepare"]>>, state: CasperSnapshot) {
     try { await options.chain.simulate(prepared, state); }
     catch (error) {
       if (error instanceof PaymentError && error.code === "casper_simulation_failed") {
-        throw new PaymentError(revertReason(error.message));
+        throw new PaymentError(revertReason(error.message, scheme, scheme === "upto" ? "permit2_simulation_failed" : undefined));
       }
+      if (scheme === "upto") throw new PaymentError("permit2_simulation_failed");
       throw error;
     }
   }
 
   return {
     scheme, network: options.network, defaultMethod: "default",
+    ...(scheme === "upto" ? { errorCodes: { amount: "invalid_upto_casper_payload_settlement_exceeds_amount" } } : {}),
     methods: { default: { defaultFlow: "authorization", flows: ["authorization"] } },
-    ...(pinned && options.chain.relayerAddress ? { signerAddresses: [options.chain.relayerAddress],
-      supportedExtra: { default: { facilitatorAddress: options.chain.relayerAddress } } } : {}),
+    ...(options.chain.relayerAddress ? { signerAddresses: [options.chain.relayerAddress],
+      ...(pinned ? { supportedExtra: { default: { facilitatorAddress: options.chain.relayerAddress } } } : {}) } : {}),
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const t = requirements(context.requirements, options.network, scheme, maximum), signer = options.signer;
@@ -248,12 +265,12 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
         if (await allowance(token, payer, state) < t.amount) throw new PaymentError("permit2_allowance_required");
         const permit: CasperPermit = { from: payer, permitted: { token: "01" + t.asset, amount: String(t.amount) },
           spender: "01" + pinned.proxy, nonce: String(BigInt("0x" + randomHex())), deadline,
-          witness: { to: t.recipient, facilitator: t.facilitator, validAfter: String(Math.max(0, state.time - 1)) } };
+          witness: { to: t.recipient, facilitator: t.facilitator, validAfter: String(Math.max(0, state.time - 60)) } };
         digest = casperUptoDigest(options.network, pinned.permit2, permit).digest;
         payload = { permit2Authorization: permit };
       } else if ("name" in t) {
         const auth: CasperAuthorization = { from: payer, to: t.recipient, value: String(t.amount),
-          validAfter: String(Math.max(0, state.time - 1)), validBefore: deadline, nonce: randomHex() };
+          validAfter: String(Math.max(0, state.time - 60)), validBefore: deadline, nonce: randomHex() };
         digest = casperExactDigest(options.network, t.asset, t.name!, t.version!, auth);
         payload = { authorization: auth };
       } else return fail("requirements");
@@ -272,7 +289,7 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     },
     async settle(context: SettleContext) {
       const value = local(context, true, context.amount);
-      const until = Math.max(wall() + 1, value.deadline + 120);
+      const until = Math.max(wall() + 1, value.deadline + 3600);
       const claim = await store.claim(value.key, wall(), until);
       if (!claim) {
         const reference = await store.reference(value.key);
@@ -281,6 +298,7 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
         if (!resumed) throw new PaymentError("duplicate_settlement");
         const status = await confirm(hex(reference, 32));
         if (status.state === "pending") await store.markPending(value.key, resumed, reference);
+        if (status.state === "failed") await store.release(value.key, resumed);
         return result(value, reference, status);
       }
       if (scheme === "upto" && value.amount === 0n) {
@@ -300,9 +318,16 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
       }
       await store.markPending(value.key, claim, prepared.hash);
       try { await options.chain.submit(prepared); }
-      catch { /* The transaction hash remains available for reconciliation. */ }
+      catch (error) {
+        if (error instanceof PaymentError) { await store.release(value.key, claim); throw error; }
+        /* The transaction hash remains available for reconciliation. */
+      }
       const status = await confirm(prepared.hash);
-      if (status.state !== "pending" && !await store.resume(value.key, wall())) throw new PaymentError("duplicate_settlement");
+      if (status.state !== "pending") {
+        const token = await store.resume(value.key, wall());
+        if (!token) throw new PaymentError("duplicate_settlement");
+        if (status.state === "failed") await store.release(value.key, token);
+      }
       return result(value, prepared.hash, status);
     },
   };

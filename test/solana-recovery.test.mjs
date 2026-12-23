@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SendTransactionError, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "@x402-typescript/solana";
 import {
@@ -93,6 +93,39 @@ test("lost recovery state starts a full safety window and close waits for grace"
   now = 1899; f.setTime(now); assert.equal((await worker.run(f.id)).status, "waiting");
   now = 1900; f.setTime(now); assert.equal((await worker.run(f.id)).status, "submitted");
   assert.deepEqual(f.sent[0].message.compiledInstructions.map((ix) => Buffer.from(ix.data)[0]), [6, 7]);
+});
+test("recovery closes a channel whose payer closed its token account", async () => {
+  const f = await fixture(), store = new MemoryRecoveryStore(), read = f.connection.getAccountInfo;
+  const closed = associatedTokenAddress(mint, payer.publicKey, TOKEN_PROGRAM_ID);
+  f.connection.getAccountInfo = async function (address) { return address.equals(closed) ? null : read.call(this, address); };
+  await recordUptoDeadline(store, network, f.id, 1100, 1000); f.setTime(1100);
+  const worker = new ChannelRecovery({ network, connection: f.connection, sponsor: keypairSigner(sponsor), store,
+    kind: "upto", maxChannelLifetimeSecs: 3600, now: () => 1100,
+    resolve: async () => ({ kind: "upto", receiver, tokenProgram: TOKEN_PROGRAM_ID, treasury }) });
+  assert.equal((await worker.run(f.id)).status, "submitted");
+});
+test("one unrecoverable channel does not stop the others", async () => {
+  const f = await fixture(), store = new MemoryRecoveryStore();
+  const other = Buffer.from(f.data); other.writeBigUInt64LE(11n, 4);
+  const id = channelAddress(payer.publicKey, sponsor.publicKey, mint, auth, 11n, 100n), read = f.connection.getAccountInfo;
+  f.connection.getProgramAccounts = async () => [[id, other], [f.id, f.data]].map(([pubkey, data]) => ({ pubkey, account: { owner: CHANNEL_PROGRAM, data } }));
+  f.connection.getAccountInfo = async function (address) { return address.equals(id) ? { owner: CHANNEL_PROGRAM, data: other } : read.call(this, address); };
+  for (const channel of [id, f.id]) await recordUptoDeadline(store, network, channel, 1100, 1000);
+  f.setTime(1100);
+  const worker = new ChannelRecovery({ network, connection: f.connection, sponsor: keypairSigner(sponsor), store,
+    kind: "upto", maxChannelLifetimeSecs: 3600, now: () => 1100,
+    resolve: async ({ address }) => ({ kind: "upto", receiver: address.equals(id) ? treasury : receiver, tokenProgram: TOKEN_PROGRAM_ID, treasury }) });
+  assert.deepEqual((await worker.runAll()).map(({ channelId, status, reason }) => [channelId, status, reason]), [
+    [id.toBase58(), "failed", "invalid_svm_channel_state_binding"], [f.id.toBase58(), "submitted", undefined]]);
+});
+test("recovery reports a refused transaction as failed", async () => {
+  const f = await fixture(), store = new MemoryRecoveryStore();
+  await recordUptoDeadline(store, network, f.id, 1100, 1000); f.setTime(1100);
+  f.connection.sendRawTransaction = async () => { throw new SendTransactionError({ action: "send", signature: "", transactionMessage: "Blockhash not found" }); };
+  const worker = new ChannelRecovery({ network, connection: f.connection, sponsor: keypairSigner(sponsor), store,
+    kind: "upto", maxChannelLifetimeSecs: 3600, now: () => 1100,
+    resolve: async () => ({ kind: "upto", receiver, tokenProgram: TOKEN_PROGRAM_ID, treasury }) });
+  await assert.rejects(worker.run(f.id), { code: "invalid_svm_channel_recovery_failed" });
 });
 test("file stores preserve identities and serialize concurrent updates", async () => {
   const dir = await mkdtemp(join(tmpdir(), "x402-channels-"));

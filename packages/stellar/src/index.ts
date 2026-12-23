@@ -1,9 +1,9 @@
 import {
   Account, Address, Keypair, Networks, Operation, StrKey, Transaction, TransactionBuilder,
-  authorizeEntry, inspectAuthEntry, nativeToScVal, rpc, scValToBigInt, xdr,
+  authorizeEntry, hash as sha256, inspectAuthEntry, nativeToScVal, rpc, scValToBigInt, xdr,
 } from "@stellar/stellar-sdk";
-import { PaymentError, isAtomicAmount } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentRequirements, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, isAtomicAmount } from "@x402-typescript/core";
+import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
 
 export type StellarRpc = Pick<rpc.Server,
   "getNetwork" | "getLatestLedger" | "getAccount" | "simulateTransaction" | "sendTransaction" | "getTransaction">;
@@ -58,6 +58,7 @@ export interface StellarOptions {
   confirmationAttempts?: number;
   confirmationIntervalMs?: number;
   submissionLock?: StellarSubmissionLock;
+  store?: SettlementStore;
 }
 
 function fail(reason: string): never {
@@ -75,6 +76,7 @@ function account(value: unknown): string {
 
 function terms(req: PaymentRequirements, network: Network): { asset: string; recipient: string; amount: bigint } {
   if (req.scheme !== "exact" || req.network !== network || req.extra?.areFeesSponsored !== true) return fail("requirements");
+  if (Array.isArray(req.extra.splits) && req.extra.splits.length) throw new PaymentError("unsupported_payment_splits");
   if (!StrKey.isValidContract(req.asset) || !isAtomicAmount(req.amount)) return fail("asset_or_amount");
   const amount = BigInt(req.amount);
   const recipient = account(req.payTo);
@@ -144,6 +146,7 @@ export function stellarExact(options: StellarOptions): Mechanism {
       !Number.isSafeInteger(attempts) || attempts < 1 || !Number.isSafeInteger(interval) || interval < 0) return fail("configuration");
   if (options.feePayer && !StrKey.isValidEd25519PublicKey(options.feePayer.address)) return fail("fee_payer");
   const lock = options.submissionLock ?? new LocalStellarSubmissionLock();
+  const store = options.store ?? new MemorySettlementStore();
 
   async function ledger(timeout: number): Promise<{ current: number; max: number }> {
     const [network, latest, seconds] = await Promise.all([
@@ -188,7 +191,7 @@ export function stellarExact(options: StellarOptions): Mechanism {
     return { payload: { transaction: transaction.toXDR() } };
   }
 
-  async function validate(context: VerifyContext) {
+  async function offline(context: VerifyContext) {
     const req = context.requirements;
     const { asset, recipient, amount } = terms(req, options.network);
     const feePayer = options.feePayer ?? fail("fee_payer_unavailable");
@@ -211,9 +214,17 @@ export function stellarExact(options: StellarOptions): Mechanism {
         operationSource === feePayer.address || auth.length !== 1) return fail("source");
     if (!matchesCall(call, asset, payer, recipient, amount)) return fail("transfer");
     const limits = await ledger(req.maxTimeoutSeconds);
-    checkEntry(auth[0]!, call, payer, limits.current, limits.max, true);
+    const key = "stellar:" + options.network + ":" + Buffer.from(sha256(auth[0]!.toXDR())).toString("hex");
+    const now = Math.floor(Date.now() / 1000), pending = await store.isPending(key, now);
+    checkEntry(auth[0]!, call, payer, pending ? 0 : limits.current, limits.max, true);
+    return { asset, recipient, amount, payer, feePayer, auth, key, now, pending, timeout: req.maxTimeoutSeconds };
+  }
+
+  type Checked = Awaited<ReturnType<typeof offline>>;
+
+  async function prepare({ asset, recipient, amount, payer, feePayer, auth, timeout }: Checked): Promise<Transaction> {
     const sponsor = await source(feePayer.address);
-    const draft = build(sponsor, passphrase, asset, transferArgs(payer, recipient, amount), auth, String(buffer), req.maxTimeoutSeconds);
+    const draft = build(sponsor, passphrase, asset, transferArgs(payer, recipient, amount), auth, String(buffer), timeout);
     const simulation = await options.rpc.simulateTransaction(draft, undefined, "enforce");
     if ("error" in simulation || "restorePreamble" in simulation || !simulation.result) return fail("simulation");
     transferEvent(simulation, asset, payer, recipient, amount);
@@ -222,40 +233,73 @@ export function stellarExact(options: StellarOptions): Mechanism {
     if (fee > BigInt(feeLimit)) return fail("payload_fee_exceeds_maximum");
     const assembled = rpc.assembleTransaction(draft, simulation).build();
     if (BigInt(assembled.fee) !== fee) return fail("fee");
-    return { transaction: assembled, payer, feePayer };
+    return assembled;
+  }
+
+  async function confirm(checked: Checked, token: string, hash: string, limit: number) {
+    const failed = (errorReason: string) => ({ success: false, transaction: hash, network: options.network, errorReason });
+    for (let i = 0; i < limit; i++) {
+      if (i) await new Promise<void>((resolve) => setTimeout(resolve, interval));
+      try {
+        const { status } = await options.rpc.getTransaction(hash);
+        if (status === "SUCCESS") return { success: true, transaction: hash, network: options.network, payer: checked.payer, amount: String(checked.amount) };
+        if (status === "FAILED") return failed("invalid_transaction_state");
+      } catch { /* The outcome is still unknown. */ }
+    }
+    await store.markPending(checked.key, token, hash);
+    return failed("settlement_pending");
   }
 
   return {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization"] } },
-    ...(options.feePayer ? { signerAddresses: [options.feePayer.address] } : {}),
+    ...(options.feePayer ? { signerAddresses: [options.feePayer.address], supportedExtra: { default: { areFeesSponsored: true } } } : {}),
     create,
     async verify(context) {
-      const { payer } = await validate(context);
-      return { isValid: true, payer };
+      const checked = await offline(context);
+      if (checked.pending) {
+        const hash = await store.reference(checked.key);
+        if (hash && (await options.rpc.getTransaction(hash)).status === "FAILED") return fail("transaction");
+      } else await prepare(checked);
+      return { isValid: true, payer: checked.payer };
     },
     async settle(context) {
       return lock.run(async () => {
-        const { transaction, payer, feePayer } = await validate(context);
-        const hash = Buffer.from(transaction.hash()).toString("hex");
-        await feePayer.sign(transaction);
-        if (Buffer.from(transaction.hash()).toString("hex") !== hash || !transaction.signatures.length) return fail("fee_payer_signature");
+        const checked = await offline(context);
+        const token = await store.claim(checked.key, checked.now, checked.now + 2 * checked.timeout + 600);
+        if (!token) {
+          const resumed = await store.resume(checked.key, checked.now), hash = await store.reference(checked.key);
+          if (!resumed || !hash) throw new PaymentError("duplicate_settlement");
+          return confirm(checked, resumed, hash, 1);
+        }
+        let transaction: Transaction, hash: string;
+        try {
+          transaction = await prepare(checked);
+          hash = Buffer.from(transaction.hash()).toString("hex");
+          await checked.feePayer.sign(transaction);
+          if (Buffer.from(transaction.hash()).toString("hex") !== hash || !transaction.signatures.length) return fail("fee_payer_signature");
+        } catch (error) {
+          await store.release(checked.key, token);
+          throw error;
+        }
+        const failed = (errorReason: string) => ({ success: false, transaction: hash, network: options.network, errorReason });
         let submitted: rpc.Api.SendTransactionResponse;
-        try { submitted = await options.rpc.sendTransaction(transaction); }
-        catch { return { success: false, transaction: hash, network: options.network, errorReason: "settlement_pending" }; }
-        if (submitted.hash !== hash || !["PENDING", "DUPLICATE"].includes(submitted.status)) {
-          return { success: false, transaction: hash, network: options.network, errorReason: "settlement_submission_failed" };
+        try {
+          submitted = await options.rpc.sendTransaction(transaction);
+          if (submitted.status === "PENDING" && submitted.hash !== hash) throw new Error("Unexpected transaction hash");
+        } catch {
+          await store.markPending(checked.key, token, hash);
+          return failed("settlement_pending");
         }
-        for (let i = 0; i < attempts; i++) {
-          let result: rpc.Api.GetTransactionResponse;
-          try { result = await options.rpc.getTransaction(hash); }
-          catch { return { success: false, transaction: hash, network: options.network, errorReason: "settlement_pending" }; }
-          if (result.status === "SUCCESS") return { success: true, transaction: hash, network: options.network, payer, amount: context.requirements.amount };
-          if (result.status === "FAILED") return { success: false, transaction: hash, network: options.network, errorReason: "invalid_transaction_state" };
-          if (i + 1 < attempts) await new Promise<void>((resolve) => setTimeout(resolve, interval));
+        if (submitted.status === "DUPLICATE") return failed("duplicate_settlement");
+        if (submitted.status !== "PENDING") {
+          await store.release(checked.key, token);
+          return failed("settlement_submission_failed");
         }
-        return { success: false, transaction: hash, network: options.network, errorReason: "settlement_pending" };
+        return confirm(checked, token, hash, attempts);
       });
     },
   };
 }
+
+export * from "./proof.js";

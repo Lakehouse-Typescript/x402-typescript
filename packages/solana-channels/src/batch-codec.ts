@@ -44,19 +44,27 @@ export interface BatchTerms {
   grace: number;
 }
 export function batchError(code: string): never { throw new PaymentError("invalid_batch_settlement_svm_" + code); }
+/** Reports a shared check's failure under the scheme's own reason. */
+export async function batchCheck<T>(code: string, run: () => T | Promise<T>): Promise<T> {
+  try { return await run(); }
+  catch (error) {
+    if (!(error instanceof PaymentError) || error.code === "unsupported_transaction_version") throw error;
+    throw new PaymentError("invalid_batch_settlement_svm_" + code, error.code);
+  }
+}
 export function batchTerms(req: PaymentRequirements, network: Network): BatchTerms {
   if (req.scheme !== "batch-settlement" || req.network !== network) return batchError("network");
   const e = req.extra ?? {}, grace = e.withdrawDelay;
   if (!Number.isSafeInteger(grace) || Number(grace) < 900 || Number(grace) > 2_592_000 ||
-      Number(grace) < req.maxTimeoutSeconds || (e.paymentFlow !== undefined && e.paymentFlow !== "authorization")) return batchError("requirements");
+      Number(grace) < req.maxTimeoutSeconds) return batchError("withdraw_delay_out_of_range");
+  if (e.paymentFlow !== undefined && e.paymentFlow !== "authorization") return batchError("payment_flow");
+  if (typeof e.tokenProgram !== "string") return batchError("token_program");
   const feePayer = publicKey(e.feePayer), receiverAuthorizer = publicKey(e.receiverAuthorizer), tokenProgram = publicKey(e.tokenProgram);
   if (!PublicKey.isOnCurve(receiverAuthorizer.toBytes())) return batchError("receiver_authorizer");
   const mode = e.voucherSigner ?? "client";
   if ((mode !== "client" && mode !== "server") || (mode === "server" && e.operator === undefined) ||
       (mode === "client" && e.operator !== undefined)) return batchError("voucher_signer");
   if (e.memo !== undefined && (typeof e.memo !== "string" || Buffer.byteLength(e.memo) > 256)) return batchError("payload_memo");
-  const versions = e.transactionVersions ?? [0];
-  if (!Array.isArray(versions) || !versions.length || versions.some((v) => v !== 0 && v !== 1) || !versions.includes(0)) return batchError("unsupported_transaction_version");
   if (e.minDeposit !== undefined && (u64(e.minDeposit) < u64(req.amount) || u64(e.minDeposit) === 0n)) return batchError("min_deposit");
   return { feePayer, receiverAuthorizer, tokenProgram, grace: Number(grace),
     ...(mode === "server" ? { operator: publicKey(e.operator) } : {}),
@@ -64,12 +72,12 @@ export function batchTerms(req: PaymentRequirements, network: Network): BatchTer
 }
 export function parseBatchConfig(value: unknown, req: PaymentRequirements, network: Network): BatchChannelConfig {
   const t = batchTerms(req, network);
-  if (!isObject(value) || !Number.isSafeInteger(value.openSlot) || Number(value.openSlot) < 0 ||
-      value.withdrawDelay !== t.grace) return batchError("channel_config");
+  if (!isObject(value) || !Number.isSafeInteger(value.openSlot) || Number(value.openSlot) < 0) return batchError("channel_config");
+  if (value.withdrawDelay !== t.grace) return batchError("withdraw_delay_mismatch");
+  if (!publicKey(value.receiverAuthorizer).equals(t.receiverAuthorizer)) return batchError("receiver_authorizer_mismatch");
   const payer = publicKey(value.payer), authorizer = publicKey(value.payerAuthorizer);
   if (payer.equals(t.feePayer) || authorizer.equals(t.feePayer) || !PublicKey.isOnCurve(authorizer.toBytes()) ||
       !publicKey(value.receiver).equals(publicKey(req.payTo)) || !publicKey(value.token).equals(publicKey(req.asset)) ||
-      !publicKey(value.receiverAuthorizer).equals(t.receiverAuthorizer) ||
       (t.operator ? value.voucherSigner !== "server" || !authorizer.equals(t.operator) : value.voucherSigner !== undefined && value.voucherSigner !== "client")) {
     return batchError("channel_config");
   }
@@ -90,20 +98,22 @@ export function batchId(config: BatchChannelConfig, req: PaymentRequirements, ne
 }
 export function receiverMemo(key: PublicKey): string { return "x402:batch-settlement:svm:rcvauth:v1:" + key.toBase58(); }
 export function decodeSignature(value: unknown): Uint8Array {
-  if (typeof value !== "string" || value.length > 90) return batchError("signature");
+  if (typeof value !== "string" || value.length > 90) return batchError("voucher_signature");
   try {
     const sig = bs58.decode(value);
-    if (sig.length !== 64 || bs58.encode(sig) !== value) return batchError("signature");
+    if (sig.length !== 64 || bs58.encode(sig) !== value) return batchError("voucher_signature");
     return sig;
-  } catch { return batchError("signature"); }
+  } catch { return batchError("voucher_signature"); }
 }
 export function verifySignature(key: PublicKey, message: Uint8Array, signature: unknown): Uint8Array {
   const sig = decodeSignature(signature);
-  if (!nacl.sign.detached.verify(message, sig, key.toBytes())) return batchError("signature");
+  if (!nacl.sign.detached.verify(message, sig, key.toBytes())) return batchError("voucher_signature");
   return sig;
 }
 export function parseBatchVoucher(value: unknown, id: PublicKey, signer: PublicKey): BatchVoucher {
-  if (!isObject(value) || value.expiresAt !== 0 || !publicKey(value.channelId).equals(id)) return batchError("voucher_payload");
+  if (!isObject(value)) return batchError("voucher_signature");
+  if (value.expiresAt !== 0) return batchError("voucher_expiry");
+  if (!publicKey(value.channelId).equals(id)) return batchError("channel_id_mismatch");
   const amount = u64(value.maxClaimableAmount);
   verifySignature(signer, voucherMessage(id, amount, 0), value.signature);
   return { channelId: id.toBase58(), maxClaimableAmount: amount.toString(), expiresAt: 0, signature: String(value.signature) };

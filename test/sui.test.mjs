@@ -196,3 +196,37 @@ test("Sui file store claims and resumes atomically", async () => {
     assert.equal(await a.claim("one", 7, 8) !== undefined, true);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("Sui accepts wallet transactions without a validity window", async () => {
+  const build = async (expiration, payment = [{ objectId: normalizeSuiAddress("0x11"), version: "1", digest }]) => {
+    const tx = new Transaction();
+    tx.setSender(payer.toSuiAddress()); tx.setGasPrice(1000); tx.setGasBudget(5_000_000); tx.setGasPayment(payment);
+    if (expiration) tx.setExpiration(expiration);
+    tx.transferObjects([tx.splitCoins(tx.gas, [1000])[0]], recipient);
+    const bytes = await tx.build();
+    return { x402Version: 2, resource: { url: "https://example.test/item" }, accepted: base,
+      payload: { transaction: Buffer.from(bytes).toString("base64"), signature: (await payer.signTransaction(bytes)).signature } };
+  };
+  for (const expiration of [undefined, { Epoch: "10" }, { Epoch: "500" }]) {
+    const { facilitator, calls } = setup();
+    const payment = await build(expiration);
+    assert.equal((await facilitator.verify(payment, base)).invalidReason, undefined);
+    const results = await Promise.all([facilitator.settle(payment, base), facilitator.settle(payment, base)]);
+    assert.deepEqual(results.map((item) => item.success).sort(), [false, true]);
+    calls.epoch = 10;
+    assert.equal((await facilitator.settle(payment, base)).success, false);
+    assert.equal(calls.submit, 1);
+  }
+  const { facilitator } = setup();
+  for (const payment of [await build({ Epoch: "9" }), await build({ Epoch: "10" }, [])]) {
+    assert.equal((await facilitator.verify(payment, base)).invalidReason, "invalid_exact_sui_payload_invalid_expiration");
+  }
+});
+
+test("Sui rejects payment splits", async () => {
+  const { buyer, facilitator } = setup();
+  const payment = await buyer.create(challenge(base));
+  const split = { ...base, extra: { splits: [{ payTo: recipient, amount: "1" }] } };
+  assert.equal((await facilitator.verify({ ...payment, accepted: split }, split)).invalidReason, "unsupported_payment_splits");
+  await assert.rejects(buyer.create(challenge(split)), { code: "unsupported_payment_splits" });
+});

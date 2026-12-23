@@ -12,7 +12,7 @@ export const permitTuple = "(uint256 value,uint256 deadline,bytes32 r,bytes32 s,
 const eq = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 function fail(code = "invalid_gas_sponsoring"): never { throw new PaymentError(code); }
 
-export interface ApprovalQuote { nonce: number; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; balance: bigint }
+export interface ApprovalQuote { nonce: number; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; balance: bigint; baseFeePerGas?: bigint }
 export interface ApprovalTransaction {
   chainId: number; nonce: number; to: Address; data: Hex; value: bigint; gas: bigint;
   maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; type: "eip1559";
@@ -22,6 +22,7 @@ export interface ApprovalBundle {
 }
 export interface AtomicApprovalRelay {
   simulate(bundle: ApprovalBundle): Promise<void>;
+  /** Follows the same rules as `EvmTransport.send` when it cannot tell whether the bundle was submitted. */
   send(bundle: ApprovalBundle): Promise<Hex>;
 }
 export interface GasSponsoringOptions {
@@ -93,7 +94,7 @@ export async function prepareGasSponsorship(
   const info = permit ?? approval;
   if (!info) return undefined;
   if (!options || info.version !== "1" || !eq(address(info.from), payer) || !eq(address(info.asset), req.asset) ||
-      !eq(address(info.spender), permit2) || uint(info.amount) !== uint(req.amount)) return fail();
+      !eq(address(info.spender), permit2) || (permit ? uint(info.amount) !== uint(req.amount) : uint(info.amount) < uint(req.amount))) return fail();
   const asset = address(req.asset);
   if (permit) {
     if (!options.eip2612 || uint(info.deadline) < BigInt(now)) return fail();
@@ -111,7 +112,7 @@ export async function prepareGasSponsorship(
   if (tx.type !== "eip1559" || tx.chainId !== Number(req.network.split(":")[1]) || !tx.to || !eq(tx.to, asset) ||
       (tx.value ?? 0n) !== 0n || !tx.data || !tx.gas || tx.gas > options.approval.maxGas ||
       !tx.maxFeePerGas || tx.maxFeePerGas > options.approval.maxFeePerGas ||
-      tx.maxPriorityFeePerGas === undefined || tx.maxPriorityFeePerGas > tx.maxFeePerGas ||
+      (tx.maxPriorityFeePerGas ?? 0n) > tx.maxFeePerGas ||
       (tx.accessList?.length ?? 0) !== 0) return fail();
   try {
     const decoded = decodeFunctionData({ abi: tokenPermit, data: tx.data });
@@ -119,7 +120,7 @@ export async function prepareGasSponsorship(
         !eq(await recoverTransactionAddress({ serializedTransaction: signedTransaction as never }), payer)) return fail();
   } catch { return fail(); }
   const quote = await rpc.approvalQuote(payer);
-  if (tx.nonce !== quote.nonce || tx.maxFeePerGas < quote.maxFeePerGas) return fail("invalid_approval_transaction");
+  if (tx.nonce !== quote.nonce || tx.maxFeePerGas < (quote.baseFeePerGas ?? quote.maxFeePerGas)) return fail("invalid_approval_transaction");
   const cost = tx.gas * tx.maxFeePerGas;
   return { kind: "approval", signedTransaction, payer, funding: cost > quote.balance ? cost - quote.balance : 0n };
 }

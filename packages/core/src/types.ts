@@ -17,6 +17,7 @@ export interface PaymentRequirements {
   amount: string;
   asset: string;
   payTo: string;
+  /** Seconds the buyer has to pay. `cloudflare:*` terms may leave it out or use 0, which promises nothing. */
   maxTimeoutSeconds: number;
   extra?: JsonObject;
 }
@@ -74,6 +75,8 @@ export interface VerifyResult {
   payer?: string;
   extensions?: JsonObject;
   extra?: JsonObject;
+  /** Extension outcomes meant for the resource server only. They are never forwarded to the buyer. */
+  extensionResponses?: JsonObject;
 }
 
 export interface Settlement {
@@ -87,12 +90,15 @@ export interface Settlement {
   extensions?: JsonObject;
   extra?: JsonObject;
   asset?: string;
+  /** Extension outcomes meant for the resource server only. They are never forwarded to the buyer. */
+  extensionResponses?: JsonObject;
 }
 
 export interface SupportedKind {
   x402Version: number;
   scheme: string;
-  network: Network;
+  /** A CAIP-2 identifier for version 2, or a legacy name such as `base-sepolia` for version 1. */
+  network: string;
   extra?: JsonObject;
 }
 
@@ -112,6 +118,7 @@ export interface CreateContext extends PaymentContext {
   resource: ResourceInfo;
   extensions?: JsonObject;
   version: 1 | 2;
+  verifiedRequestBindings?: readonly { profile: string; hash: string }[];
 }
 
 export interface CreatedPayment {
@@ -119,8 +126,16 @@ export interface CreatedPayment {
   extensions?: JsonObject;
 }
 
+export interface HttpRequestEvidence {
+  type: "http:1";
+  method: string;
+  url: string;
+  headers: Record<string, string>;
+}
+
 export interface VerifyContext extends PaymentContext {
   payment: PaymentPayload;
+  requestEvidence?: HttpRequestEvidence;
 }
 
 export interface SettleContext extends VerifyContext {
@@ -141,6 +156,19 @@ export interface Mechanism {
   deliveryMethod?: string;
   methods: Readonly<Record<string, MethodDefinition>>;
   implicitFlow?: boolean;
+  /** Codes the scheme defines for terms that core refuses before the mechanism runs. */
+  errorCodes?: {
+    /** An unsupported transfer method. A function can tell methods the scheme defines from unknown ones. */
+    method?: string | ((method: unknown) => string);
+    /** An unsupported payment flow, or one that has to be stated and is not. */
+    flow?: string;
+    /** A settlement above the amount the buyer signed. */
+    amount?: string;
+  };
+  dynamicExtra?: readonly string[];
+  requiresResourceBinding?: readonly string[];
+  validatePaymentBinding?(payment: PaymentPayload, requirements: PaymentRequirements): void;
+  prepareRequired?(requirements: PaymentRequirements): Promise<PaymentRequirements>;
   create?(context: CreateContext): Promise<CreatedPayment>;
   prepareSettlement?(context: SettleContext): PaymentPayload | Promise<PaymentPayload>;
   verify?(context: VerifyContext): Promise<VerifyResult>;
@@ -150,6 +178,7 @@ export interface Mechanism {
   deferSettlement?(context: SettleContext): Promise<boolean>;
   cancelSettlement?(context: SettleContext): Promise<boolean>;
   signerAddresses?: readonly string[];
+  /** Facilitator capabilities per transfer method, listed in `/supported`. Payment splits are refused unless `maxSplits` is stated here. */
   supportedExtra?: Readonly<Record<string, JsonObject>>;
 }
 
@@ -159,10 +188,11 @@ export interface SettlementOptions {
   phase?: SettlementPhase;
   amount?: string;
   version?: 1 | 2;
+  requestEvidence?: HttpRequestEvidence;
 }
 
 export interface FacilitatorPort {
   supported(): Promise<Supported>;
-  verify(payment: PaymentPayload, requirements: PaymentRequirements, version?: 1 | 2): Promise<VerifyResult>;
+  verify(payment: PaymentPayload, requirements: PaymentRequirements, version?: 1 | 2, requestEvidence?: HttpRequestEvidence): Promise<VerifyResult>;
   settle(payment: PaymentPayload, requirements: PaymentRequirements, options?: SettlementOptions): Promise<Settlement>;
 }

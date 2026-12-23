@@ -1,15 +1,35 @@
 import { PaymentError } from "./errors.js";
-import { isNetwork, parseLegacyRequirements } from "./validation.js";
+import { isNetwork, isObject, parseLegacyRequirements, parseSettlement } from "./validation.js";
 import type {
   LegacyPaymentPayload, LegacyPaymentRequired, LegacyRequirements, Network, PaymentPayload,
-  PaymentRequired, PaymentRequirements, ResourceInfo,
+  PaymentRequired, PaymentRequirements, ResourceInfo, Settlement,
 } from "./types.js";
 
+// The first name listed for a network is the one written to version 1 messages.
 const aliases: Readonly<Record<string, Network>> = {
   "base": "eip155:8453",
   "base-sepolia": "eip155:84532",
   "ethereum": "eip155:1",
+  "sepolia": "eip155:11155111",
   "ethereum-sepolia": "eip155:11155111",
+  "abstract": "eip155:2741",
+  "abstract-testnet": "eip155:11124",
+  "iotex": "eip155:4689",
+  "sei": "eip155:1329",
+  "sei-testnet": "eip155:1328",
+  "peaq": "eip155:3338",
+  "story": "eip155:1514",
+  "educhain": "eip155:41923",
+  "skale-base-sepolia": "eip155:324705682",
+  "megaeth": "eip155:4326",
+  "monad": "eip155:143",
+  "monad-testnet": "eip155:10143",
+  "stable": "eip155:988",
+  "stable-testnet": "eip155:2201",
+  "celo": "eip155:42220",
+  "flare": "eip155:14",
+  "hemi": "eip155:43111",
+  "hemi-testnet": "eip155:743111",
   "avalanche": "eip155:43114",
   "avalanche-fuji": "eip155:43113",
   "polygon": "eip155:137",
@@ -94,4 +114,13 @@ export function toLegacyPayment(value: PaymentPayload, networks = new LegacyNetw
     network: networks.name(value.accepted.network),
     payload: value.payload,
   };
+}
+
+/** Reads a settlement from a version 1 message, where networks may use legacy names. */
+export function parseLegacySettlement(value: unknown, networks = new LegacyNetworks(), network?: Network): Settlement {
+  if (!isObject(value) || typeof value.network !== "string" || value.network === "") return parseSettlement(value, network);
+  let named: string = value.network;
+  try { named = networks.normalize(value.network); }
+  catch (error) { if (!network || !(error instanceof PaymentError)) throw error; }
+  return parseSettlement({ ...value, network: named }, network);
 }

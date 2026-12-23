@@ -10,7 +10,7 @@ export function account(value: unknown, kind: "account" | "token") {
   if (typeof value !== "string" || !/^keeta_[a-z2-7]{20,100}$/.test(value)) return fail("address");
   try {
     const parsed = lib.Account.fromPublicKeyString(value);
-    if (parsed.publicKeyString.get() !== value || (kind === "token" ? !parsed.isToken() : !parsed.isAccount())) return fail("address");
+    if (parsed.publicKeyString.get() !== value || (kind === "token" ? !parsed.isToken() : !parsed.isAccount() && !parsed.isStorage())) return fail("address");
     return parsed;
   } catch { return fail("address"); }
 }
@@ -20,6 +20,7 @@ export function terms(req: PaymentRequirements, network: string, maxTimeout = 86
   if (!match || req.scheme !== "exact" || req.network !== network ||
       !Number.isSafeInteger(req.maxTimeoutSeconds) || req.maxTimeoutSeconds < 1 || req.maxTimeoutSeconds > maxTimeout ||
       !isAtomicAmount(req.amount) || req.amount.length > 78 || BigInt(req.amount) < 1n) return fail("requirements");
+  if (Array.isArray(req.extra?.splits) && req.extra.splits.length) throw new PaymentError("unsupported_payment_splits");
   const external = req.extra?.external;
   if (external !== undefined && (typeof external !== "string" || external.length < 1 || external.length > 256)) return fail("external");
   return { networkId: BigInt(match[1]!), recipient: account(req.payTo, "account"), token: account(req.asset, "token"),
@@ -87,7 +88,7 @@ export function decodeBlock(value: unknown): InstanceType<typeof lib.Block> {
 
 export function checkBlock(block: InstanceType<typeof lib.Block>, t: ReturnType<typeof terms>) {
   if (block.network !== t.networkId || block.subnet !== undefined || block.purpose !== lib.Block.Purpose.GENERIC ||
-      !block.account.isAccount() || block.account.comparePublicKey(t.recipient) || block.operations.length !== 1) return fail("block");
+      !(block.account.isAccount() || block.account.isStorage()) || block.account.comparePublicKey(t.recipient) || block.operations.length !== 1) return fail("block");
   const op = block.operations[0];
   if (!op || !lib.Block.Operation.SEND.isInstance(op) || !op.to.comparePublicKey(t.recipient) ||
       !op.token.comparePublicKey(t.token) || op.amount !== t.value || op.external !== t.external) return fail("transfer");

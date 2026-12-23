@@ -2,7 +2,7 @@ import { Args, CLTypeUInt8, CLValue, ContractCallBuilder, Key, PublicKey } from 
 import type { PrivateKey } from "casper-js-sdk";
 import { blake2b } from "@noble/hashes/blake2.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError, isObject } from "@x402-typescript/core";
 import type { Network } from "@x402-typescript/core";
 import { address, fail, hex, uint } from "./crypto.js";
 import type { CasperAuthorization, CasperPermit } from "./crypto.js";
@@ -41,6 +41,7 @@ export interface CasperChain {
   dictionary(seed: string, item: string, snapshot: CasperSnapshot): Promise<unknown | undefined>;
   prepare(call: CasperCall): Promise<CasperPrepared>;
   simulate(transaction: CasperPrepared, snapshot: CasperSnapshot): Promise<void>;
+  /** Throws a PaymentError only when the transaction was certainly not submitted. */
   submit(transaction: CasperPrepared): Promise<void>;
   execution(hash: string): Promise<CasperExecution>;
 }
@@ -58,6 +59,11 @@ export function casperNonceKey(owner: string, nonce: string | bigint): string {
     encoded = concatBytes(Uint8Array.of(bytes.length, 0, 0, 0), bytes);
   }
   return bytesToHex(blake2b(concatBytes(prefix, encoded), { dkLen: 32 }));
+}
+
+/** Dictionary key of a plain field in the `state` dictionary of an Odra contract. */
+export function casperStateKey(slot: number): string {
+  return bytesToHex(blake2b(Uint8Array.of(0, 0, 0, slot), { dkLen: 32 }));
 }
 
 export function casperAllowanceKey(owner: string, spender: string): string {
@@ -144,7 +150,7 @@ class RpcFailure extends Error {
 function missing(error: unknown): boolean {
   if (!(error instanceof RpcFailure)) return false;
   const text = error.message + " " + (typeof error.data === "string" ? error.data : JSON.stringify(error.data));
-  return /value.?not.?found|no such (?:key|value)|(?:key|value) not found|dictionary item not found/i.test(text);
+  return /value.?(?:was )?not.?found|no such (?:key|value)|(?:key|value) not found|dictionary item not found/i.test(text);
 }
 
 function clValue(stored: unknown): unknown {
@@ -160,6 +166,10 @@ function clValue(stored: unknown): unknown {
     const size = bytes[0]! + bytes[1]! * 256 + bytes[2]! * 65536 + bytes[3]! * 16777216;
     if (size !== bytes.length - 4) return fail("rpc_response");
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes.slice(4));
+  }
+  if (isObject(cl.cl_type) && cl.cl_type.List === "U8" && bytes.length >= 4) {
+    if (new DataView(bytes.buffer, bytes.byteOffset).getUint32(0, true) !== bytes.length - 4) return fail("rpc_response");
+    return bytesToHex(bytes.slice(4));
   }
   if (cl.cl_type === "Key" && bytes.length === 33 && (bytes[0] === 0 || bytes[0] === 1)) return bytesToHex(bytes);
   return fail("rpc_response");
@@ -328,18 +338,21 @@ export class CasperRpc implements CasperChain {
 
   async simulate(transaction: CasperPrepared, snapshot: CasperSnapshot): Promise<void> {
     if (snapshot.network !== this.network) return fail("network");
-    const result = await this.rpc("speculative_exec_txn", {
-      transaction: transaction.transaction, block_identifier: { Hash: snapshot.blockHash },
-    }, this.speculativeUrl);
+    const result = await this.rpc("speculative_exec_txn", { transaction: transaction.transaction }, this.speculativeUrl);
     const execution = record(result.execution_result);
     if (!Array.isArray(execution.effects)) return fail("simulation");
-    if (execution.error_message) throw new PaymentError("casper_simulation_failed", String(execution.error_message).slice(0, 256));
+    const reason = execution.error ?? execution.error_message;
+    if (reason) throw new PaymentError("casper_simulation_failed", String(reason).slice(0, 256));
   }
 
   async submit(transaction: CasperPrepared): Promise<void> {
-    const result = await this.rpc("account_put_transaction", { transaction: transaction.transaction });
-    const submitted = record(result.transaction_hash);
-    if (hex(submitted.Version1, 32) !== transaction.hash) return fail("transaction");
+    let submitted: unknown;
+    try { submitted = record((await this.rpc("account_put_transaction", { transaction: transaction.transaction })).transaction_hash).Version1; }
+    catch (error) {
+      if (error instanceof RpcFailure && error.code === -32016) throw new PaymentError("facilitator_unavailable", error.message);
+      throw new Error("Casper submission is unconfirmed", { cause: error });
+    }
+    if (submitted !== transaction.hash) throw new Error("Unexpected Casper transaction hash");
   }
 
   async execution(hash: string): Promise<CasperExecution> {

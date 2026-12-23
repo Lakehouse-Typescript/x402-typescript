@@ -1,21 +1,29 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 
+const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
-for (const entry of readdirSync(join(root, "packages"), { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
+const entries = readdirSync(join(root, "packages"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap((entry) => {
   const directory = join(root, "packages", entry.name);
   const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-  for (const [subpath, conditions] of Object.entries(manifest.exports)) {
-    for (const target of Object.values(conditions)) {
-      for (const file of [target.types, target.default]) {
-        if (!existsSync(join(directory, file))) throw new Error(`${manifest.name} is missing ${file}`);
-      }
-    }
-    const name = manifest.name + (subpath === "." ? "" : subpath.slice(1));
-    execFileSync(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(name)})`], { cwd: root });
-    execFileSync(process.execPath, ["-e", `require(${JSON.stringify(name)})`], { cwd: root });
+  return Object.entries(manifest.exports).map(([subpath, conditions]) =>
+    ({ directory, name: manifest.name + (subpath === "." ? "" : subpath.slice(1)), conditions }));
+});
+
+async function verify({ directory, name, conditions }) {
+  for (const { types, default: file } of Object.values(conditions)) {
+    for (const target of [types, file]) if (!existsSync(join(directory, target))) throw new Error(`${name} is missing ${target}`);
   }
-  console.log(`Verified ${manifest.name}`);
+  // Each format loads in a process of its own, so a package cannot rely on what another one has already loaded.
+  await run(process.execPath, ["--input-type=module", "-e", `await import(${JSON.stringify(name)})`], { cwd: root });
+  await run(process.execPath, ["-e", `require(${JSON.stringify(name)})`], { cwd: root });
+  console.log(`Verified ${name}`);
 }
+
+const queue = entries.values();
+await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, async () => {
+  for (const entry of queue) await verify(entry);
+}));

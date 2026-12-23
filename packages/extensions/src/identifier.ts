@@ -41,6 +41,10 @@ export function validateIdentifier(required: PaymentRequired, payment: PaymentPa
   if (!paymentId(payment) && declaration.info.required) throw new PaymentError("payment_identifier_required");
 }
 
+/**
+ * Runs an operation once per scope and identifier, and returns its result to every repeat of the same request.
+ * A store must forget an operation that rejects, so that the client can try again.
+ */
 export interface IdempotencyStore {
   run<T>(scope: string, id: string, fingerprint: string, operation: () => Promise<T>): Promise<T>;
 }
@@ -68,7 +72,7 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
     const result = Promise.resolve().then(operation);
     const entry: Entry = { fingerprint, result, expires: Infinity };
     this.entries.set(key, entry);
-    void result.then(() => { entry.expires = Date.now() + this.ttlMs; }, () => { entry.expires = Date.now() + this.ttlMs; });
+    void result.then(() => { entry.expires = Date.now() + this.ttlMs; }, () => { this.entries.delete(key); });
     return result;
   }
 }
@@ -100,6 +104,26 @@ async function boundedBody(body: ReadableStream<Uint8Array> | null, limit: numbe
   return bytes;
 }
 
+interface CapturedResponse { bytes: Uint8Array<ArrayBuffer>; status: number; statusText: string; headers: [string, string][] }
+
+const refusals: Readonly<Record<string, number>> = {
+  idempotency_conflict: 409, idempotency_response_too_large: 409, request_too_large: 413, idempotency_capacity_exceeded: 503,
+};
+
+/** Carries a response that callers waiting on the same request receive, but that later attempts must not. */
+class UnfinishedResponse extends Error {
+  constructor(readonly response: CapturedResponse) { super("Response is not final"); }
+}
+
+/** Only a success or a charged request is final. Any other answer may change on a later attempt and costs nothing to create. */
+function isFinal(response: Response): boolean {
+  return response.status !== 402 && (response.status < 400 || response.headers.has("payment-response"));
+}
+
+/**
+ * Repeats of a paid request with the same payment identifier receive the first completed response.
+ * A response above `maxBytes` goes to its buyer, but is not kept for repeats.
+ */
 export function withPaymentIdempotency(
   handler: (request: Request) => Response | Promise<Response>, options: IdempotentHttpOptions,
 ): (request: Request) => Promise<Response> {
@@ -123,18 +147,33 @@ export function withPaymentIdempotency(
         method: request.method, url: request.url, headers: names.map((name) => [name, request.headers.get(name)]),
         body: await sha256(body), payment,
       })));
+      let oversize: Response | undefined;
       const cached = await options.store.run(options.scope(request), id, fingerprint, async () => {
-        const response = await handler(request);
-        const bytes = await boundedBody(response.body, limit);
-        return { bytes, status: response.status, statusText: response.statusText, headers: [...response.headers.entries()] };
+        const response = await handler(request), [kept, sent] = response.body ? response.body.tee() : [null, null];
+        let bytes: Uint8Array<ArrayBuffer>;
+        try { bytes = await boundedBody(kept, limit); }
+        catch (error) {
+          if (!(error instanceof PaymentError)) throw error;
+          oversize = new Response(sent, response);
+          throw new PaymentError("idempotency_response_too_large");
+        }
+        void sent?.cancel().catch(() => {});
+        const captured: CapturedResponse = { bytes, status: response.status, statusText: response.statusText, headers: [...response.headers.entries()] };
+        if (!isFinal(response)) throw new UnfinishedResponse(captured);
+        return captured;
+      }).catch((error: unknown) => {
+        if (error instanceof UnfinishedResponse) return error.response;
+        if (oversize) return undefined;
+        throw error;
       });
+      if (!cached) return oversize!;
       return new Response([204, 205, 304].includes(cached.status) || request.method === "HEAD" ? null : cached.bytes.slice(), {
         status: cached.status, statusText: cached.statusText, headers: cached.headers,
       });
     } catch (error) {
-      if (error instanceof PaymentError && error.code === "idempotency_conflict") return Response.json({ error: error.code }, { status: 409 });
-      if (error instanceof PaymentError && error.code === "request_too_large") return Response.json({ error: error.code }, { status: 413 });
-      throw error;
+      const status = error instanceof PaymentError ? refusals[error.code] : undefined;
+      if (status === undefined) throw error;
+      return Response.json({ error: (error as PaymentError).code }, { status, ...(status === 503 ? { headers: { "retry-after": "5" } } : {}) });
     }
   };
 }

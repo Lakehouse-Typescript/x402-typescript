@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
-import { generateAccount, decodeSignedTransaction, encodeMsgpack,
-  makePaymentTxnWithSuggestedParamsFromObject, assignGroupID, SignedTransaction } from "algosdk";
-import { PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
+import { generateAccount, decodeSignedTransaction, encodeMsgpack, encodeUnsignedTransaction,
+  makeAssetTransferTxnWithSuggestedParamsFromObject, makePaymentTxnWithSuggestedParamsFromObject, assignGroupID, SignedTransaction } from "algosdk";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "@x402-typescript/core";
 import { algorandExact, algorandSecretKeySigner } from "@x402-typescript/algorand";
 
 const payer = generateAccount(), recipient = generateAccount(), sponsor = generateAccount();
@@ -122,4 +122,36 @@ test("Algorand rejects a signer that changes the transaction in place", async ()
   } };
   const buyer = new PaymentClient({ policy: () => true }).register(algorandExact({ network, genesisHash, transport, signer }));
   await assert.rejects(buyer.create(challenge(base)));
+});
+
+test("Algorand accepts a raw unsigned fee transaction and rejects a raw unsigned payment", async () => {
+  const { buyer, facilitator } = setup(), terms = { ...base, extra: { feePayer: sponsor.addr.toString() } };
+  const payment = await buyer.create(challenge(terms));
+  const raw = (entry) => b64(encodeUnsignedTransaction(decodeSignedTransaction(Buffer.from(entry, "base64")).txn));
+  const [fee, transfer] = payment.payload.paymentGroup;
+  const group = (paymentGroup) => ({ ...payment, payload: { paymentIndex: 1, paymentGroup } });
+  assert.equal((await facilitator.verify(group([raw(fee), transfer]), terms)).invalidReason, undefined);
+  assert.equal((await facilitator.settle(group([raw(fee), transfer]), terms)).success, true);
+  assert.equal((await facilitator.verify(group([fee, raw(transfer)]), terms)).invalidReason, "invalid_exact_algorand_signature");
+});
+
+test("Algorand accepts the full protocol validity window and retains the claim until it closes", async () => {
+  const { transport } = setup(), claims = [], store = new MemorySettlementStore(), claim = store.claim.bind(store);
+  store.claim = (key, now, until) => { claims.push(until - now); return claim(key, now, until); };
+  const facilitator = new PaymentFacilitator().register(algorandExact({ network, genesisHash, transport, store, confirmationTimeoutMs: 2, pollIntervalMs: 1 }), [network]);
+  const transfer = (rounds) => makeAssetTransferTxnWithSuggestedParamsFromObject({ sender: payer.addr, receiver: recipient.addr, amount: 123n,
+    assetIndex: 31566704n, suggestedParams: { fee: 1000n, minFee: 1000n, flatFee: true, firstValid: 100n, lastValid: 100n + rounds, genesisHash: genesis } });
+  const pay = async (rounds) => ({ x402Version: 2, accepted: base, payload: { paymentIndex: 0,
+    paymentGroup: [b64(await algorandSecretKeySigner(payer.sk).sign(transfer(rounds)))] } });
+  assert.equal((await facilitator.verify(await pay(1000n), base)).invalidReason, undefined);
+  assert.equal((await facilitator.settle(await pay(1000n), base)).success, true);
+  assert.ok(claims[0] > 1000 * 3.3);
+  assert.equal((await facilitator.verify(await pay(1001n), base)).isValid, false);
+});
+
+test("Algorand refuses payment splits", async () => {
+  const { buyer, facilitator } = setup(), terms = { ...base, extra: { splits: [{ recipient: payer.addr.toString(), amount: "1" }] } };
+  const payment = await buyer.create(challenge(base));
+  assert.equal((await facilitator.verify({ ...payment, accepted: terms }, terms)).isValid, false);
+  await assert.rejects(buyer.create(challenge(terms)));
 });

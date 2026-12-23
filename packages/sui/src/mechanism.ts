@@ -1,5 +1,4 @@
 import type { ClientWithCoreApi, SuiClientTypes } from "@mysten/sui/client";
-import { TransactionError } from "@mysten/sui/client";
 import type { Signer } from "@mysten/sui/cryptography";
 import { Transaction, TransactionDataBuilder } from "@mysten/sui/transactions";
 import { fromBase58 } from "@mysten/sui/utils";
@@ -240,7 +239,7 @@ export function suiExact(options: SuiOptions): Mechanism {
       if (actual.digest !== digest) return fail("transaction");
       return result;
     } catch (error) {
-      if (error instanceof TransactionError && error.reason === "notFound") return undefined;
+      if (error instanceof Error && "reason" in error && error.reason === "notFound") return undefined;
       throw error;
     }
   }

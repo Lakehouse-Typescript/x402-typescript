@@ -1,5 +1,5 @@
-import { PaymentError, canonical, isObject, sha256 } from "@x402-typescript/core";
-import type { PaymentRequired } from "@x402-typescript/core";
+import { PaymentError, canonicalJcs, isObject, requestBindingDomain, sha256 } from "@x402-typescript/core";
+import type { HttpRequestEvidence, PaymentRequired } from "@x402-typescript/core";
 
 const utf8 = new TextEncoder();
 
@@ -25,8 +25,9 @@ async function valueHash(value: string | null): Promise<string> {
   return sha256(bytes);
 }
 
-export async function httpRequestHash(request: Request, parameters: unknown, maxBytes = 8 * 1024 * 1024): Promise<string> {
-  if (!isObject(parameters)) throw new PaymentError("invalid_exact_transaction_proof_request_binding");
+export async function httpRequestHash(request: Request, parameters: unknown, maxBytes = 8 * 1024 * 1024,
+  domain = "x402:exact:transaction-proof"): Promise<string> {
+  if (!isObject(parameters) || Object.keys(parameters).join(",") !== "headers") throw new PaymentError("invalid_exact_transaction_proof_request_binding");
   const selected = names(parameters.headers);
   const url = new URL(request.url);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) {
@@ -54,10 +55,10 @@ export async function httpRequestHash(request: Request, parameters: unknown, max
     name, valueHash: await valueHash(request.headers.get(name)),
   })));
   const value = {
-    domain: "x402:exact:transaction-proof:http:1", method: request.method, url: url.href,
+    domain: domain + ":http:1", method: request.method, url: url.href,
     bodyHash: await sha256(body), headers: boundHeaders,
   };
-  return sha256(utf8.encode(canonical(value)));
+  return sha256(utf8.encode(canonicalJcs(value)));
 }
 
 export async function bindHttpRequirements(request: Request, required: PaymentRequired): Promise<PaymentRequired> {
@@ -66,7 +67,7 @@ export async function bindHttpRequirements(request: Request, required: PaymentRe
     const target = new URL(request.url);
     target.hash = "";
     if (required.resource.url !== target.href) throw new PaymentError("invalid_exact_transaction_proof_request_binding");
-    const requestHash = await httpRequestHash(request, item.extra.requestBindingParams);
+    const requestHash = await httpRequestHash(request, item.extra.requestBindingParams, undefined, requestBindingDomain(item));
     return { ...item, extra: { ...item.extra, requestHash } };
   }));
   return { ...required, accepts };
@@ -78,8 +79,21 @@ export async function verifyHttpChallenge(request: Request, required: PaymentReq
     const target = new URL(request.url);
     target.hash = "";
     if (required.resource.url !== target.href ||
-        await httpRequestHash(request, item.extra.requestBindingParams) !== item.extra.requestHash) {
+        await httpRequestHash(request, item.extra.requestBindingParams, undefined, requestBindingDomain(item)) !== item.extra.requestHash) {
       throw new PaymentError("invalid_exact_transaction_proof_request_mismatch");
     }
   }
+}
+
+export function httpRequestEvidence(request: Request): HttpRequestEvidence | undefined {
+  const names = ["signature-agent", "signature-input", "signature", "payment-signature"];
+  const headers: Record<string, string> = {};
+  for (const name of names) {
+    const value = request.headers.get(name);
+    if (!value || value.length > 131072) return undefined;
+    headers[name] = value;
+  }
+  const url = new URL(request.url);
+  url.hash = "";
+  return { type: "http:1", method: request.method, url: url.href, headers };
 }

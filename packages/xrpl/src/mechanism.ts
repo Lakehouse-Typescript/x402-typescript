@@ -2,11 +2,11 @@ import {
   type Transaction, deriveAddress, encode, hashes, unixTimeToRippleTime, verifySignature,
 } from "xrpl";
 import {
-  compareAmounts, isObject, PaymentError, ResourceServer,
+  canonical, compareAmounts, isObject, PaymentError, ResourceServer,
 } from "@x402-typescript/core";
 import type {
   CreateContext, ExecutionOptions, ExecutionResult, Mechanism, Network, PaymentMessage, PaymentRequired,
-  PaymentRequirements, SettleContext, VerifyContext,
+  PaymentRequirements, SettleContext, Settlement, VerifyContext,
 } from "@x402-typescript/core";
 import { channelTerms, classic, currency, decodeBlob, drops, exactTerms, fail, hex, invoice,
   issuedAmount, networkId, uint32, verifyClaim } from "./codec.js";
@@ -31,6 +31,12 @@ const disableMaster = 0x00100000;
 const closeFlag = 0x00020000;
 const landingMargin = 20;
 const canonicalFlag = 0x80000000;
+const settlementPolls = 40, settlementPollMs = 500;
+/** How long a sent transaction with an unknown outcome is remembered. */
+const unresolvedMs = 3_600_000;
+const claimMemory = 4096;
+/** `last` is the last ledger that can contain the transaction. */
+interface Unresolved { payer: string; until: number; last: number; submit: () => ReturnType<XrplTransport["submit"]>; conclude: () => Promise<Settlement> }
 
 function txNetwork(id: number): { NetworkID?: number } {
   return id > 1024 ? { NetworkID: id } : {};
@@ -45,10 +51,10 @@ function fields(tx: Record<string, unknown>, allowed: readonly string[]): void {
 }
 
 function signed(blob: string, tx: Record<string, unknown>): string {
-  const key = hex(tx.SigningPubKey);
+  const key = hex(tx.SigningPubKey, 33);
   hex(tx.TxnSignature);
   try {
-    if (!verifySignature(blob)) return fail("signature");
+    if (!/^(02|03|ED)/.test(key) || !verifySignature(blob)) return fail("signature");
     return deriveAddress(key);
   } catch { return fail("signature"); }
 }
@@ -89,10 +95,19 @@ function delivery(metadata: unknown, recipient: string, fee: bigint): bigint | u
     const mod = node.ModifiedNode;
     if (mod.LedgerEntryType !== "AccountRoot" || !isObject(mod.FinalFields) || !isObject(mod.PreviousFields) ||
         mod.FinalFields.Account !== recipient || typeof mod.FinalFields.Balance !== "string" ||
-        typeof mod.PreviousFields.Balance !== "string") continue;
-    return drops(mod.FinalFields.Balance, true) - drops(mod.PreviousFields.Balance, true) + fee;
+        (mod.PreviousFields.Balance !== undefined && typeof mod.PreviousFields.Balance !== "string")) continue;
+    // A field the transaction left unchanged is absent from PreviousFields.
+    return drops(mod.FinalFields.Balance, true) - drops(mod.PreviousFields.Balance ?? mod.FinalFields.Balance, true) + fee;
   }
   return undefined;
+}
+
+function settlementBinding<T>(check: () => T): T {
+  try { return check(); } catch { throw new PaymentError("invalid_upto_xrpl_settlement_transaction_mismatch"); }
+}
+
+function transactionFailed(metadata: unknown): string {
+  return "transaction_failed" + (isObject(metadata) && typeof metadata.TransactionResult === "string" ? ": " + metadata.TransactionResult : "");
 }
 
 export function xrplMechanism(options: XrplOptions): Mechanism {
@@ -101,6 +116,9 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
   const store = options.store ?? new MemoryXrplSettlementStore();
   const pending = new Map<string, { slot: string; until: number }>();
   let creationTail: Promise<void> = Promise.resolve();
+  let settling: { channel: string; sequence: number } | undefined;
+  /** The last claims this server signed, by channel. */
+  const claims = new Map<string, string>();
 
   async function serialized<T>(operation: () => Promise<T>): Promise<T> {
     const previous = creationTail;
@@ -127,6 +145,19 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
     const value = await options.transport.fee();
     if (drops(value) > feeLimit) return fail("fee");
     return value;
+  }
+
+  async function guarded<T>(operation: () => Promise<T>): Promise<T> {
+    try { return await operation(); }
+    catch (error) {
+      if (error instanceof PaymentError) throw error;
+      throw new PaymentError("invalid_" + scheme + "_xrpl_facilitator_error", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function checkTicket(tx: Record<string, unknown>, address: string): Promise<void> {
+    const ticket = uint32(tx.TicketSequence, "ticket");
+    if (tx.Sequence !== 0 || !ticket || !await options.transport.ticket(address, ticket)) return fail("ticket");
   }
 
   function unsigned(base: Record<string, unknown>, current: XrplLedger, sequence: number, feeValue: string,
@@ -161,6 +192,7 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
         const tickets = await options.transport.tickets(signer.address);
         ticket = tickets.find((value) => ![...pending.values()].some((record) => record.slot === signer.address + ":" + value));
         if (ticket === undefined) {
+          if ([...pending.values()].some((record) => record.slot === signer.address + ":sequence")) return fail("payment_pending");
           const newTicket = payer.sequence + 1;
           const create = unsigned({ TransactionType: "TicketCreate", Account: signer.address, TicketCount: 1 },
             current, payer.sequence, await fee(), req.maxTimeoutSeconds);
@@ -196,7 +228,7 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
     const req = context.requirements, terms = exactTerms(req), blob = hex(context.payment.payload.signedTxBlob);
     const tx = decodeBlob(blob);
     fields(tx, ["TransactionType", "Account", "Destination", "Amount", "DeliverMax", "SendMax", "DestinationTag",
-      "InvoiceID", "Fee", "Sequence", "TicketSequence", "LastLedgerSequence", "NetworkID", "Flags", "SigningPubKey", "TxnSignature"]);
+      "SourceTag", "InvoiceID", "Fee", "Sequence", "TicketSequence", "LastLedgerSequence", "NetworkID", "Flags", "SigningPubKey", "TxnSignature"]);
     if (tx.TransactionType !== "Payment" || tx.Destination !== terms.recipient || tx.DestinationTag !== terms.tag ||
         (terms.invoiceId === undefined ? tx.InvoiceID !== undefined : hex(tx.InvoiceID, 32) !== terms.invoiceId) ||
         (tx.Amount === undefined) === (tx.DeliverMax === undefined)) return fail("payment");
@@ -217,10 +249,7 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
     if (!authorized(source, signer)) return fail("signer");
     if (terms.method === "sequence") {
       if (tx.TicketSequence !== undefined || uint32(tx.Sequence, "sequence") !== source.sequence) return fail("sequence");
-    } else {
-      const ticket = uint32(tx.TicketSequence, "ticket");
-      if (tx.Sequence !== 0 || !ticket || !await options.transport.ticket(payer, ticket)) return fail("ticket");
-    }
+    } else await checkTicket(tx, payer);
     const simulation = await options.transport.simulate(blob);
     if (simulation === "failed" || (simulation === "unavailable" && !await options.transport.preflightPayment(tx, current))) return fail("simulation");
     return { blob, payer, last, current, hash: hashes.hashSignedTx(blob) };
@@ -287,15 +316,29 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
     const amount = context.amount ?? req.amount;
     const actual = drops(amount, true), maximum = drops(req.amount);
     if (actual > maximum) throw new PaymentError("invalid_upto_xrpl_payload_settlement_exceeds_amount");
-    const state = await channelState(req, payload, true);
-    const source = await account(signer.address);
-    const tx = unsigned({
-      TransactionType: "PaymentChannelClaim", Account: signer.address, Channel: state.channelId,
-      Flags: closeFlag, ...(actual > state.balance ? {
-        Balance: amount, Amount: req.amount, Signature: state.signature, PublicKey: state.publicKey,
-      } : {}),
-    }, state.current, source.sequence, await fee(), req.maxTimeoutSeconds, 20);
-    const blob = await sign(signer, tx);
+    const blob = await serialized(async () => {
+      // One account sequence carries one claim: let the previous settlement land before signing the next.
+      const channel = hex(payload.channelId, 32), claimed = claims.get(channel);
+      // A claim closes its channel. If its outcome was never reported, the facilitator still has it.
+      if (claimed && !await options.transport.channel(channel)) return claimed;
+      let source = await account(signer.address);
+      for (let i = 0; i < settlementPolls && settling && settling.channel !== channel && source.sequence <= settling.sequence; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, settlementPollMs));
+        source = await account(signer.address);
+      }
+      const state = await channelState(req, payload, true);
+      const tx = unsigned({
+        TransactionType: "PaymentChannelClaim", Account: signer.address, Channel: state.channelId,
+        Flags: closeFlag, ...(actual > state.balance ? {
+          Balance: amount, Amount: req.amount, Signature: state.signature, PublicKey: state.publicKey,
+        } : {}),
+      }, state.current, source.sequence, await fee(), req.maxTimeoutSeconds, 20);
+      const signedBlob = await sign(signer, tx);
+      settling = { channel, sequence: source.sequence };
+      claims.set(channel, signedBlob);
+      if (claims.size > claimMemory) claims.delete(claims.keys().next().value!);
+      return signedBlob;
+    });
     return { ...context.payment, payload: { ...payload, settlementTransaction: blob } };
   }
 
@@ -308,45 +351,81 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
     if (actual > drops(req.amount)) throw new PaymentError("invalid_upto_xrpl_payload_settlement_exceeds_amount");
     if (payload.settlementTransaction === undefined) throw new PaymentError("invalid_upto_xrpl_missing_settlement_transaction");
     const blob = hex(payload.settlementTransaction), tx = decodeBlob(blob);
-    fields(tx, ["TransactionType", "Account", "Channel", "Balance", "Amount", "Signature", "PublicKey", "Flags", "Fee",
-      "Sequence", "LastLedgerSequence", "NetworkID", "SigningPubKey", "TxnSignature"]);
-    if (tx.TransactionType !== "PaymentChannelClaim" || tx.Account !== req.payTo || hex(tx.Channel, 32) !== state.channelId.toUpperCase()) {
-      return fail("settlement_transaction_mismatch");
-    }
-    checkNetwork(tx, id); flags(tx, closeFlag);
-    if (actual > state.balance) {
-      if (tx.Balance !== context.requirements.amount || tx.Amount !== req.amount ||
-          hex(tx.Signature) !== state.signature || hex(tx.PublicKey) !== state.publicKey) return fail("settlement_transaction_mismatch");
-    } else if ([tx.Balance, tx.Amount, tx.Signature, tx.PublicKey].some((value) => value !== undefined)) {
-      return fail("settlement_transaction_mismatch");
-    }
+    const { last, signer } = settlementBinding(() => {
+      fields(tx, ["TransactionType", "Account", "Channel", "Balance", "Amount", "Signature", "PublicKey", "Flags", "Fee", "SourceTag",
+        "Sequence", "TicketSequence", "LastLedgerSequence", "NetworkID", "SigningPubKey", "TxnSignature"]);
+      if (tx.TransactionType !== "PaymentChannelClaim" || tx.Account !== req.payTo || hex(tx.Channel, 32) !== state.channelId.toUpperCase()) {
+        return fail("transaction");
+      }
+      checkNetwork(tx, id); flags(tx, closeFlag);
+      if (actual > state.balance) {
+        if (tx.Balance !== context.requirements.amount || tx.Amount !== req.amount ||
+            hex(tx.Signature) !== state.signature || hex(tx.PublicKey) !== state.publicKey) return fail("claim");
+      } else if ([tx.Balance, tx.Amount, tx.Signature, tx.PublicKey].some((value) => value !== undefined)) {
+        return fail("claim");
+      }
+      return { last: lastLedger(tx, state.current, req.maxTimeoutSeconds, 20), signer: signed(blob, tx) };
+    });
     if (drops(tx.Fee) > feeLimit) return fail("fee");
-    const last = lastLedger(tx, state.current, req.maxTimeoutSeconds, 20);
-    const source = await account(req.payTo), signer = signed(blob, tx);
-    if (!authorized(source, signer) || uint32(tx.Sequence, "sequence") !== source.sequence) return fail("settlement_signer");
+    const source = await account(req.payTo);
+    if (!authorized(source, signer)) throw new PaymentError("invalid_upto_xrpl_settlement_signer_not_authorized");
+    if (tx.TicketSequence !== undefined) await checkTicket(tx, req.payTo);
+    else if (uint32(tx.Sequence, "sequence") < source.sequence) return fail("sequence");
     const simulation = await options.transport.simulate(blob);
-    if (simulation === "failed" || (simulation === "unavailable" &&
-        drops(source.balance, true) < drops(tx.Fee))) return fail("simulation");
+    // A sequence ahead of the validated ledger is current only if the simulation applies it.
+    if (simulation === "failed" || (simulation === "unavailable" && (drops(source.balance, true) < drops(tx.Fee) ||
+        (tx.TicketSequence === undefined && tx.Sequence !== source.sequence)))) return fail("simulation");
     return { ...state, blob, last, actual, fee: drops(tx.Fee) };
   }
 
+  /** Sent transactions whose outcome is unknown. Repeating the same request submits the same signed bytes and reads the result. */
+  const unresolved = new Map<string, Unresolved>();
+  /** An `upto` payment is the same one whatever the resource server charges for it this time. */
+  function requestId(context: VerifyContext): string {
+    const { settlementTransaction: _settlement, ...payload } = context.payment.payload;
+    return canonical(scheme === "upto" ? { terms: context.payment.accepted, payload } : { terms: context.requirements, payload: context.payment.payload });
+  }
+  async function resolve(id: string, record: Omit<Unresolved, "until">): Promise<Settlement> {
+    unresolved.delete(id);
+    const result = await record.conclude();
+    if (result.errorReason === "settlement_pending") {
+      for (const [key, { until }] of unresolved) if (until < Date.now()) unresolved.delete(key);
+      unresolved.set(id, { ...record, until: Date.now() + unresolvedMs });
+    }
+    return result;
+  }
+
   async function verify(context: VerifyContext) {
+    const id = requestId(context), known = unresolved.get(id);
+    if (known) {
+      if ((await ledger()).index <= known.last) return { isValid: true, payer: known.payer };
+      // It can no longer land, so the operation may only run again if it already did.
+      const state = await known.submit().then((submitted) => submitted.state, () => "pending");
+      if (state === "success") return { isValid: true, payer: known.payer };
+      if (state === "pending") throw new PaymentError("settlement_pending");
+      unresolved.delete(id);
+    }
     if (scheme === "exact") return { isValid: true, payer: (await exactValidate(context)).payer };
     const result = await uptoValidate(context, false);
     return { isValid: true, payer: result.payer };
   }
 
-  async function settle(context: SettleContext) {
+  async function settle(context: SettleContext): Promise<Settlement> {
+    const id = requestId(context), known = unresolved.get(id);
+    if (known) return resolve(id, known);
     if (scheme === "exact") {
       const result = await exactValidate(context), key = options.network + ":tx:" + result.hash.toUpperCase();
       if (!await store.claim(key, result.current.index, result.last)) throw new PaymentError("duplicate_settlement");
-      let submitted;
-      try { submitted = await options.transport.submit(result.blob, result.last); }
-      catch { return { success: false, transaction: result.hash, network: options.network, errorReason: "settlement_pending" }; }
-      return submitted.state === "success" && submitted.hash.toUpperCase() === result.hash.toUpperCase()
-        ? { success: true, transaction: result.hash, network: options.network, payer: result.payer }
-        : { success: false, transaction: result.hash, network: options.network,
-          errorReason: submitted.state === "pending" ? "settlement_pending" : "transaction_failed" };
+      const submit = () => options.transport.submit(result.blob, result.last, result.current.index);
+      return resolve(id, { payer: result.payer, last: result.last, submit, conclude: async () => {
+        let submitted;
+        try { submitted = await submit(); }
+        catch { return { success: false, transaction: result.hash, network: options.network, errorReason: "settlement_pending" }; }
+        return submitted.state === "success" && submitted.hash.toUpperCase() === result.hash.toUpperCase()
+          ? { success: true, transaction: result.hash, network: options.network, payer: result.payer }
+          : { success: false, transaction: result.hash, network: options.network,
+            errorReason: submitted.state === "failed" ? transactionFailed(submitted.metadata) : "settlement_pending" };
+      } });
     }
     const result = await uptoValidate(context, true);
     if (!("blob" in result)) return fail("missing_settlement_transaction");
@@ -354,20 +433,23 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
     const token = await store.claim(key, result.current.index, result.last);
     if (!token) throw new PaymentError("duplicate_settlement");
     const hash = hashes.hashSignedTx(result.blob);
-    let submitted;
-    try { submitted = await options.transport.submit(result.blob, result.last); }
-    catch { return { success: false, transaction: hash, network: options.network, errorReason: "settlement_pending" }; }
-    if (submitted.state === "failed") {
-      await store.release(key, token);
-      return { success: false, transaction: hash, network: options.network, errorReason: "transaction_failed" };
-    }
-    if (submitted.state !== "success" || submitted.hash.toUpperCase() !== hash.toUpperCase()) {
-      return { success: false, transaction: hash, network: options.network, errorReason: "settlement_pending" };
-    }
-    if (result.actual > result.balance && delivery(submitted.metadata, context.requirements.payTo, result.fee) !== result.actual - result.balance) {
-      return { success: false, transaction: hash, network: options.network, errorReason: "settlement_transfer_missing" };
-    }
-    return { success: true, transaction: hash, network: options.network, payer: result.payer, amount: context.requirements.amount };
+    const submit = () => options.transport.submit(result.blob, result.last, result.current.index);
+    return resolve(id, { payer: result.payer, last: result.last, submit, conclude: async () => {
+      let submitted;
+      try { submitted = await submit(); }
+      catch { return { success: false, transaction: hash, network: options.network, errorReason: "settlement_pending" }; }
+      if (submitted.state === "failed") {
+        await store.release(key, token);
+        return { success: false, transaction: hash, network: options.network, errorReason: transactionFailed(submitted.metadata) };
+      }
+      if (submitted.state !== "success" || submitted.hash.toUpperCase() !== hash.toUpperCase()) {
+        return { success: false, transaction: hash, network: options.network, errorReason: "settlement_pending" };
+      }
+      if (result.actual > result.balance && delivery(submitted.metadata, context.requirements.payTo, result.fee) !== result.actual - result.balance) {
+        return { success: false, transaction: hash, network: options.network, errorReason: "settlement_transfer_missing" };
+      }
+      return { success: true, transaction: hash, network: options.network, payer: result.payer, amount: context.requirements.amount };
+    } });
   }
 
   return {
@@ -376,8 +458,9 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
       sequence: { defaultFlow: "authorization", flows: ["authorization"] },
       ticketSequence: { defaultFlow: "authorization", flows: ["authorization"] },
     } : { default: { defaultFlow: "authorization", flows: ["authorization"] } },
-    create: scheme === "exact" ? exactCreate : uptoCreate, verify, settle,
-    ...(scheme === "upto" ? { prepareSettlement: prepare } : {}),
+    create: scheme === "exact" ? exactCreate : uptoCreate,
+    verify: (context) => guarded(() => verify(context)), settle: (context) => guarded(() => settle(context)),
+    ...(scheme === "upto" ? { prepareSettlement: prepare, errorCodes: { amount: "invalid_upto_xrpl_payload_settlement_exceeds_amount" } } : {}),
     async acceptSettlement(payment, settlement) {
       if (scheme === "exact" && settlement.success && typeof payment.payload.signedTxBlob === "string") {
         pending.delete(hashes.hashSignedTx(payment.payload.signedTxBlob));

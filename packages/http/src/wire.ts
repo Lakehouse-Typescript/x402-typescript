@@ -24,10 +24,10 @@ export function decodeHeader(value: string, limit = defaultLimit): unknown {
   }
 }
 
-export async function readJson(request: Request, limit = defaultLimit): Promise<unknown> {
-  const declared = request.headers.get("content-length");
+export async function readJson(message: Request | Response, limit = defaultLimit): Promise<unknown> {
+  const declared = message.headers.get("content-length");
   if (declared && Number(declared) > limit) throw new PaymentError("request_too_large");
-  const reader = request.body?.getReader();
+  const reader = message.body?.getReader();
   if (!reader) throw new PaymentError("invalid_json");
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -37,7 +37,8 @@ export async function readJson(request: Request, limit = defaultLimit): Promise<
       if (done) break;
       size += value.byteLength;
       if (size > limit) {
-        await reader.cancel();
+        // Cancelling a copy settles only once the original is cancelled too, so do not wait for it.
+        void reader.cancel().catch(() => {});
         throw new PaymentError("request_too_large");
       }
       chunks.push(value);
@@ -61,6 +62,16 @@ export function jsonResponse(value: unknown, status = 200, headers?: HeadersInit
   const result = new Headers(headers);
   result.set("content-type", "application/json; charset=utf-8");
   return new Response(JSON.stringify(value), { status, headers: result });
+}
+
+/** A paid response belongs to its buyer, so shared caches must not keep it. */
+export function keepPrivate(headers: Headers): void {
+  const directives = (headers.get("cache-control") ?? "").split(",").map((item) => item.trim())
+    .filter((item) => item && !/^(?:public|s-maxage(?:=.*)?)$/i.test(item));
+  if (!directives.some((item) => /^(?:private|no-store)$/i.test(item))) directives.push("private");
+  headers.set("cache-control", directives.join(", "));
+  headers.delete("cdn-cache-control");
+  headers.delete("surrogate-control");
 }
 
 export function mergeHeader(headers: Headers, name: string, values: readonly string[]): void {
