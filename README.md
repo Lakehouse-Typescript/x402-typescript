@@ -1,19 +1,16 @@
 # x402-typescript
 
-An independent TypeScript implementation of the x402 payment protocol. The workspace provides payment clients, resource servers, facilitators, transport adapters, extensions, and network integrations under the `@x402-typescript` scope.
+An independent TypeScript implementation of the x402 payment protocol. One npm package provides payment clients, resource servers, facilitators, transport adapters, extensions, and network integrations through focused subpath imports.
 
 ## Getting started
 
-Use Node.js 22.12 or newer.
+Use Node.js 22.12 or newer. Install the package with npm.
 
 ```sh
-npm ci
-npm run build
-npm run check
-npm run verify:exports
+npm install x402-typescript
 ```
 
-The build produces ESM, CommonJS, and TypeScript declarations for each package. It compiles only what changed. Pass package names to build a part of the workspace, for example `npm run build -- http`. `npm run check` builds the workspace and runs the local suite.
+The package includes ESM, CommonJS, and TypeScript declarations. Import only the modules your application uses, such as `x402-typescript/core`, `x402-typescript/http`, and `x402-typescript/evm`.
 
 ## Charge for an endpoint
 
@@ -21,9 +18,9 @@ This server asks for 0.001 USDC on Base Sepolia before it answers. The facilitat
 
 ```ts
 import { createServer } from "node:http";
-import { ResourceServer } from "@x402-typescript/core";
-import { evmMechanism } from "@x402-typescript/evm";
-import { HttpFacilitator, nodeRoute, paymentHandler } from "@x402-typescript/http";
+import { ResourceServer } from "x402-typescript/core";
+import { evmMechanism } from "x402-typescript/evm";
+import { HttpFacilitator, nodeRoute, paymentHandler } from "x402-typescript/http";
 
 const network = "eip155:84532";
 const facilitator = new HttpFacilitator("https://x402.org/facilitator");
@@ -53,9 +50,9 @@ Return `undefined` from the route function to serve a request for free. The hand
 `wrapFetch` answers a payment challenge and repeats the request. The policy decides what the client may spend, and a payment outside the limits is never signed.
 
 ```ts
-import { PaymentClient, spendLimits } from "@x402-typescript/core";
-import { evmMechanism, viemSigner } from "@x402-typescript/evm";
-import { wrapFetch } from "@x402-typescript/http";
+import { PaymentClient, spendLimits } from "x402-typescript/core";
+import { evmMechanism, viemSigner } from "x402-typescript/evm";
+import { wrapFetch } from "x402-typescript/http";
 import { privateKeyToAccount } from "viem/accounts";
 
 const network = "eip155:84532";
@@ -75,31 +72,31 @@ The spend limit applies to each payment. Use a policy function to enforce a budg
 
 ## Packages
 
-| Package | Purpose |
+| Import subpath | Purpose |
 | --- | --- |
-| `core` | Protocol types, validation, client, resource server, facilitator, and transaction proofs |
-| `http` | Fetch, Node, Express, Fastify, Hono, and Next.js adapters |
-| `mcp`, `a2a` | MCP and A2A payment transports |
-| `extensions` | Discovery, identifiers, authentication hints, signed offers and receipts, and HTTP signatures |
-| `storage` | File-backed settlement, proof, and submission coordination |
-| `evm` | EIP-3009, Permit2, ERC-7710, transaction proofs, and gas sponsorship |
-| `auth-capture-evm` | Authorization, capture, void, refund, and traced custom operators |
-| `batch-evm` | EVM batch channels and vouchers |
-| `clearing` | Base clearing, signed states, and receipts |
-| `solana` | SPL Token and Token-2022 exact payments, plus deposit instruments |
-| `solana-channels` | Solana upto and batch channels, metering, and recovery |
-| `stellar` | Sponsored Soroban transfers and classic deposit instruments |
-| `xrpl` | XRP and issued-currency payments and XRP channels |
-| `sui`, `aptos`, `keeta`, `casper` | Network-specific exact payments, sponsorship, and supported upto flows |
-| `algorand`, `atto`, `concordium`, `hedera` | Exact payments and network-specific signing or sponsorship |
-| `near`, `near-intents` | NEAR delegated payments and cross-network exact-output delivery |
-| `lnbtc` | Lightning BOLT11 invoices and payment preimages |
-| `cardano` | Native transfers, script payments, and Masumi payments |
-| `canton` | Canton transfer-factory payments and signed ledger submissions |
-| `starknet`, `ton`, `tron` | Network-specific exact payments |
-| `cloudflare` | Credit-backed batch payments with signed HTTP requests |
+| `x402-typescript/core` | Protocol types, validation, client, resource server, facilitator, and transaction proofs |
+| `x402-typescript/http` | Fetch, Node, Express, Fastify, Hono, and Next.js adapters |
+| `x402-typescript/mcp`, `x402-typescript/a2a` | MCP and A2A payment transports |
+| `x402-typescript/extensions` | Discovery, identifiers, authentication hints, signed offers and receipts, and HTTP signatures |
+| `x402-typescript/storage` | File-backed settlement, proof, and submission coordination |
+| `x402-typescript/evm` | EIP-3009, Permit2, ERC-7710, transaction proofs, and gas sponsorship |
+| `x402-typescript/auth-capture-evm` | Authorization, capture, void, refund, and traced custom operators |
+| `x402-typescript/batch-evm` | EVM batch channels and vouchers |
+| `x402-typescript/clearing` | Base clearing, signed states, and receipts |
+| `x402-typescript/solana` | SPL Token and Token-2022 exact payments, plus deposit instruments |
+| `x402-typescript/solana-channels` | Solana upto and batch channels, metering, and recovery |
+| `x402-typescript/stellar` | Sponsored Soroban transfers and classic deposit instruments |
+| `x402-typescript/xrpl` | XRP and issued-currency payments and XRP channels |
+| `x402-typescript/sui`, `x402-typescript/aptos`, `x402-typescript/keeta`, `x402-typescript/casper` | Network-specific exact payments, sponsorship, and supported upto flows |
+| `x402-typescript/algorand`, `x402-typescript/atto`, `x402-typescript/concordium`, `x402-typescript/hedera` | Exact payments and network-specific signing or sponsorship |
+| `x402-typescript/near`, `x402-typescript/near-intents` | NEAR delegated payments and cross-network exact-output delivery |
+| `x402-typescript/lnbtc` | Lightning BOLT11 invoices and payment preimages |
+| `x402-typescript/cardano` | Native transfers, script payments, and Masumi payments |
+| `x402-typescript/canton` | Canton transfer-factory payments and signed ledger submissions |
+| `x402-typescript/starknet`, `x402-typescript/ton`, `x402-typescript/tron` | Network-specific exact payments |
+| `x402-typescript/cloudflare` | Credit-backed batch payments with signed HTTP requests |
 
-Install the packages needed for a deployment, for example `@x402-typescript/core`, `@x402-typescript/http`, and `@x402-typescript/evm`.
+The build produces ESM, CommonJS, and TypeScript declarations for every public subpath. To work on the repository, run `npm ci`, `npm run check`, and `npm run verify:exports`.
 
 ## Run your own facilitator
 

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
-import { PaymentFacilitator, ResourceServer } from "@x402-typescript/core";
-import { evmMechanism, viemTransport } from "@x402-typescript/evm";
-import { nodeRoute, paymentHandler } from "@x402-typescript/http";
+import { PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { evmMechanism, viemTransport } from "x402-typescript/evm";
+import { nodeRoute, paymentHandler } from "x402-typescript/http";
 import { createPublicClient, createWalletClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { required } from "./config.mjs";

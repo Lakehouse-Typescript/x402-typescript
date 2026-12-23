@@ -1,6 +1,6 @@
-import { PaymentClient, spendLimits } from "@x402-typescript/core";
-import { evmMechanism, viemSigner } from "@x402-typescript/evm";
-import { wrapFetch } from "@x402-typescript/http";
+import { PaymentClient, spendLimits } from "x402-typescript/core";
+import { evmMechanism, viemSigner } from "x402-typescript/evm";
+import { wrapFetch } from "x402-typescript/http";
 import { privateKeyToAccount } from "viem/accounts";
 import { required } from "./config.mjs";
 

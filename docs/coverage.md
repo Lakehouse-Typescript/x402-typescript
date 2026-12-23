@@ -1,6 +1,6 @@
 # Protocol coverage
 
-The reference is the [x402 specification at commit 8d9eac7](https://github.com/x402-foundation/x402/tree/8d9eac76ccbb50105f4a3b0b13fd41b728c5a493/specs). Package names below use the `@x402-typescript/` scope.
+The reference is the [x402 specification at commit 8d9eac7](https://github.com/x402-foundation/x402/tree/8d9eac76ccbb50105f4a3b0b13fd41b728c5a493/specs). Each module is available from the matching `x402-typescript/<name>` subpath. Install the package once with `npm install x402-typescript`.
 
 ## Protocol and transports
 
