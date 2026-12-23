@@ -46,5 +46,6 @@
   "dependencies": {
     "@x402-typescript/core": ">=0.1.0",
     "@stellar/stellar-sdk": ">=17.5.0"
-  }
+  },
+  "private": true
 }

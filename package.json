@@ -1,22 +1,296 @@
 {
-  "name": "x402-typescript-workspace",
+  "name": "x402-typescript",
   "version": "0.1.0",
-  "private": true,
   "type": "module",
-  "workspaces": ["packages/*"],
-  "engines": { "node": ">=22.12.0" },
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
+    "sync:package": "node scripts/sync-public-manifest.mjs",
     "build": "node scripts/build.mjs",
-    "check": "npm run build && node --test --test-concurrency=2 test/*.test.mjs",
+    "check": "npm run sync:package -- --check && npm run build && node --test --test-concurrency=2 test/*.test.mjs",
     "test": "npm run check",
-    "verify:exports": "node scripts/verify-exports.mjs"
+    "verify:exports": "node scripts/verify-exports.mjs",
+    "prepublishOnly": "npm run build && npm run verify:exports"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "esbuild": "^0.25.0",
-    "typescript": "^5.9.0"
+    "@types/node": ">=22.0.0",
+    "esbuild": ">=0.25.0",
+    "typescript": ">=5.9.0"
   },
   "optionalDependencies": {
     "utf-8-validate": ">=5.0.10"
+  },
+  "description": "A TypeScript implementation of the x402 payment protocol",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/Lakehouse-Typescript/x402-typescript#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lakehouse-Typescript/x402-typescript.git"
+  },
+  "bugs": "https://github.com/Lakehouse-Typescript/x402-typescript/issues",
+  "main": "./dist/cjs/core/index.cjs",
+  "module": "./dist/esm/core/index.js",
+  "types": "./dist/types/core/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/types/core/index.d.ts",
+      "import": "./dist/esm/core/index.js",
+      "require": "./dist/cjs/core/index.cjs",
+      "default": "./dist/esm/core/index.js"
+    },
+    "./a2a": {
+      "types": "./dist/types/a2a/index.d.ts",
+      "import": "./dist/esm/a2a/index.js",
+      "require": "./dist/cjs/a2a/index.cjs",
+      "default": "./dist/esm/a2a/index.js"
+    },
+    "./algorand": {
+      "types": "./dist/types/algorand/index.d.ts",
+      "import": "./dist/esm/algorand/index.js",
+      "require": "./dist/cjs/algorand/index.cjs",
+      "default": "./dist/esm/algorand/index.js"
+    },
+    "./aptos": {
+      "types": "./dist/types/aptos/index.d.ts",
+      "import": "./dist/esm/aptos/index.js",
+      "require": "./dist/cjs/aptos/index.cjs",
+      "default": "./dist/esm/aptos/index.js"
+    },
+    "./atto": {
+      "types": "./dist/types/atto/index.d.ts",
+      "import": "./dist/esm/atto/index.js",
+      "require": "./dist/cjs/atto/index.cjs",
+      "default": "./dist/esm/atto/index.js"
+    },
+    "./auth-capture-evm": {
+      "types": "./dist/types/auth-capture-evm/index.d.ts",
+      "import": "./dist/esm/auth-capture-evm/index.js",
+      "require": "./dist/cjs/auth-capture-evm/index.cjs",
+      "default": "./dist/esm/auth-capture-evm/index.js"
+    },
+    "./batch-evm": {
+      "types": "./dist/types/batch-evm/index.d.ts",
+      "import": "./dist/esm/batch-evm/index.js",
+      "require": "./dist/cjs/batch-evm/index.cjs",
+      "default": "./dist/esm/batch-evm/index.js"
+    },
+    "./canton": {
+      "types": "./dist/types/canton/index.d.ts",
+      "import": "./dist/esm/canton/index.js",
+      "require": "./dist/cjs/canton/index.cjs",
+      "default": "./dist/esm/canton/index.js"
+    },
+    "./cardano": {
+      "types": "./dist/types/cardano/index.d.ts",
+      "import": "./dist/esm/cardano/index.js",
+      "require": "./dist/cjs/cardano/index.cjs",
+      "default": "./dist/esm/cardano/index.js"
+    },
+    "./casper": {
+      "types": "./dist/types/casper/index.d.ts",
+      "import": "./dist/esm/casper/index.js",
+      "require": "./dist/cjs/casper/index.cjs",
+      "default": "./dist/esm/casper/index.js"
+    },
+    "./clearing": {
+      "types": "./dist/types/clearing/index.d.ts",
+      "import": "./dist/esm/clearing/index.js",
+      "require": "./dist/cjs/clearing/index.cjs",
+      "default": "./dist/esm/clearing/index.js"
+    },
+    "./cloudflare": {
+      "types": "./dist/types/cloudflare/index.d.ts",
+      "import": "./dist/esm/cloudflare/index.js",
+      "require": "./dist/cjs/cloudflare/index.cjs",
+      "default": "./dist/esm/cloudflare/index.js"
+    },
+    "./concordium": {
+      "types": "./dist/types/concordium/index.d.ts",
+      "import": "./dist/esm/concordium/index.js",
+      "require": "./dist/cjs/concordium/index.cjs",
+      "default": "./dist/esm/concordium/index.js"
+    },
+    "./core": {
+      "types": "./dist/types/core/index.d.ts",
+      "import": "./dist/esm/core/index.js",
+      "require": "./dist/cjs/core/index.cjs",
+      "default": "./dist/esm/core/index.js"
+    },
+    "./evm": {
+      "types": "./dist/types/evm/index.d.ts",
+      "import": "./dist/esm/evm/index.js",
+      "require": "./dist/cjs/evm/index.cjs",
+      "default": "./dist/esm/evm/index.js"
+    },
+    "./extensions": {
+      "types": "./dist/types/extensions/index.d.ts",
+      "import": "./dist/esm/extensions/index.js",
+      "require": "./dist/cjs/extensions/index.cjs",
+      "default": "./dist/esm/extensions/index.js"
+    },
+    "./hedera": {
+      "types": "./dist/types/hedera/index.d.ts",
+      "import": "./dist/esm/hedera/index.js",
+      "require": "./dist/cjs/hedera/index.cjs",
+      "default": "./dist/esm/hedera/index.js"
+    },
+    "./http": {
+      "types": "./dist/types/http/index.d.ts",
+      "import": "./dist/esm/http/index.js",
+      "require": "./dist/cjs/http/index.cjs",
+      "default": "./dist/esm/http/index.js"
+    },
+    "./keeta": {
+      "types": "./dist/types/keeta/index.d.ts",
+      "import": "./dist/esm/keeta/index.js",
+      "require": "./dist/cjs/keeta/index.cjs",
+      "default": "./dist/esm/keeta/index.js"
+    },
+    "./lnbtc": {
+      "types": "./dist/types/lnbtc/index.d.ts",
+      "import": "./dist/esm/lnbtc/index.js",
+      "require": "./dist/cjs/lnbtc/index.cjs",
+      "default": "./dist/esm/lnbtc/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/types/mcp/index.d.ts",
+      "import": "./dist/esm/mcp/index.js",
+      "require": "./dist/cjs/mcp/index.cjs",
+      "default": "./dist/esm/mcp/index.js"
+    },
+    "./near": {
+      "types": "./dist/types/near/index.d.ts",
+      "import": "./dist/esm/near/index.js",
+      "require": "./dist/cjs/near/index.cjs",
+      "default": "./dist/esm/near/index.js"
+    },
+    "./near-intents": {
+      "types": "./dist/types/near-intents/index.d.ts",
+      "import": "./dist/esm/near-intents/index.js",
+      "require": "./dist/cjs/near-intents/index.cjs",
+      "default": "./dist/esm/near-intents/index.js"
+    },
+    "./solana": {
+      "types": "./dist/types/solana/index.d.ts",
+      "import": "./dist/esm/solana/index.js",
+      "require": "./dist/cjs/solana/index.cjs",
+      "default": "./dist/esm/solana/index.js"
+    },
+    "./solana-channels": {
+      "types": "./dist/types/solana-channels/index.d.ts",
+      "import": "./dist/esm/solana-channels/index.js",
+      "require": "./dist/cjs/solana-channels/index.cjs",
+      "default": "./dist/esm/solana-channels/index.js"
+    },
+    "./solana-channels/file-store": {
+      "types": "./dist/types/solana-channels/file-store.d.ts",
+      "import": "./dist/esm/solana-channels/file-store.js",
+      "require": "./dist/cjs/solana-channels/file-store.cjs",
+      "default": "./dist/esm/solana-channels/file-store.js"
+    },
+    "./starknet": {
+      "types": "./dist/types/starknet/index.d.ts",
+      "import": "./dist/esm/starknet/index.js",
+      "require": "./dist/cjs/starknet/index.cjs",
+      "default": "./dist/esm/starknet/index.js"
+    },
+    "./stellar": {
+      "types": "./dist/types/stellar/index.d.ts",
+      "import": "./dist/esm/stellar/index.js",
+      "require": "./dist/cjs/stellar/index.cjs",
+      "default": "./dist/esm/stellar/index.js"
+    },
+    "./storage": {
+      "types": "./dist/types/storage/index.d.ts",
+      "import": "./dist/esm/storage/index.js",
+      "require": "./dist/cjs/storage/index.cjs",
+      "default": "./dist/esm/storage/index.js"
+    },
+    "./sui": {
+      "types": "./dist/types/sui/index.d.ts",
+      "import": "./dist/esm/sui/index.js",
+      "require": "./dist/cjs/sui/index.cjs",
+      "default": "./dist/esm/sui/index.js"
+    },
+    "./sui/file-store": {
+      "types": "./dist/types/sui/file-store.d.ts",
+      "import": "./dist/esm/sui/file-store.js",
+      "require": "./dist/cjs/sui/file-store.cjs",
+      "default": "./dist/esm/sui/file-store.js"
+    },
+    "./ton": {
+      "types": "./dist/types/ton/index.d.ts",
+      "import": "./dist/esm/ton/index.js",
+      "require": "./dist/cjs/ton/index.cjs",
+      "default": "./dist/esm/ton/index.js"
+    },
+    "./tron": {
+      "types": "./dist/types/tron/index.d.ts",
+      "import": "./dist/esm/tron/index.js",
+      "require": "./dist/cjs/tron/index.cjs",
+      "default": "./dist/esm/tron/index.js"
+    },
+    "./xrpl": {
+      "types": "./dist/types/xrpl/index.d.ts",
+      "import": "./dist/esm/xrpl/index.js",
+      "require": "./dist/cjs/xrpl/index.cjs",
+      "default": "./dist/esm/xrpl/index.js"
+    },
+    "./xrpl/file-store": {
+      "types": "./dist/types/xrpl/file-store.d.ts",
+      "import": "./dist/esm/xrpl/file-store.js",
+      "require": "./dist/cjs/xrpl/file-store.cjs",
+      "default": "./dist/esm/xrpl/file-store.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "docs/",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@aptos-labs/ts-sdk": ">=8.0.2",
+    "@canton-network/core-ledger-proto": ">=1.21.0",
+    "@concordium/web-sdk": ">=12.1.1",
+    "@emurgo/cardano-serialization-lib-nodejs": ">=15.0.3",
+    "@grpc/grpc-js": ">=1.14.0",
+    "@harmoniclabs/plutus-data": ">=2.1.1",
+    "@harmoniclabs/uplc": ">=2.0.9",
+    "@hiero-ledger/proto": ">=2.32.1",
+    "@hiero-ledger/sdk": ">=2.91.0",
+    "@keetanetwork/keetanet-client": ">=0.19.10",
+    "@mysten/sui": ">=3.2.0",
+    "@near-js/crypto": ">=2.5.1",
+    "@near-js/transactions": ">=2.5.1",
+    "@near-js/utils": ">=2.5.1",
+    "@noble/curves": ">=2.0.0",
+    "@noble/hashes": ">=2.0.0",
+    "@protobuf-ts/grpc-transport": ">=2.11.1",
+    "@solana/web3.js": ">=1.98.0",
+    "@stellar/stellar-sdk": ">=17.5.0",
+    "@ton/core": ">=0.62.0",
+    "@ton/crypto": ">=3.3.0",
+    "@ton/ton": ">=16.0.0",
+    "ajv": ">=8.17.1",
+    "algosdk": ">=3.5.0",
+    "bs58": ">=6.0.0",
+    "casper-js-sdk": ">=5.4.1",
+    "cbor-x": ">=1.6.9",
+    "lz-string": ">=1.5.0",
+    "starknet": ">=11.14.2",
+    "tronweb": ">=6.5.1",
+    "tweetnacl": ">=1.0.3",
+    "viem": ">=2.38.0",
+    "xrpl": ">=6.0.0"
   }
 }

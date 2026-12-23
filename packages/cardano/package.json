@@ -50,5 +50,6 @@
     "@harmoniclabs/plutus-data": ">=2.1.1",
     "cbor-x": ">=1.6.9",
     "lz-string": ">=1.5.0"
-  }
+  },
+  "private": true
 }

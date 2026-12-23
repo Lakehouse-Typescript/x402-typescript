@@ -46,5 +46,6 @@
   "dependencies": {
     "@x402-typescript/core": ">=0.1.0",
     "@noble/hashes": ">=2.0.0"
-  }
+  },
+  "private": true
 }

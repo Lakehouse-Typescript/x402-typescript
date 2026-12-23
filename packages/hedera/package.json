@@ -48,5 +48,6 @@
     "@hiero-ledger/sdk": ">=2.91.0",
     "@hiero-ledger/proto": ">=2.32.1",
     "viem": ">=2.38.0"
-  }
+  },
+  "private": true
 }

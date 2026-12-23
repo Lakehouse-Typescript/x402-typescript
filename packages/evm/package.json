@@ -45,6 +45,7 @@
   },
   "dependencies": {
     "@x402-typescript/core": ">=0.1.0",
-    "viem": "^2.38.0"
-  }
+    "viem": ">=2.38.0"
+  },
+  "private": true
 }

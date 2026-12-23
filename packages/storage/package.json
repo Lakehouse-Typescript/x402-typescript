@@ -45,5 +45,6 @@
   },
   "dependencies": {
     "@x402-typescript/core": ">=0.1.0"
-  }
+  },
+  "private": true
 }

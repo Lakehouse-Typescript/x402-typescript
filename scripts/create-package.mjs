@@ -9,10 +9,16 @@ const repository = "https://github.com/Lakehouse-Typescript/x402-typescript";
 const root = resolve(import.meta.dirname, "..");
 const directory = join(root, "packages", name);
 if (existsSync(directory)) throw new Error(`Package already exists: ${name}`);
-const dependencies = JSON.parse(raw);
+const suppliedDependencies = JSON.parse(raw);
+const dependencies = Object.fromEntries(Object.entries(suppliedDependencies).map(([dependency, range]) => {
+  const version = /\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?/.exec(range)?.[0];
+  if (!version) throw new Error(`Cannot derive a lower bound for ${dependency}@${range}`);
+  return [dependency, `>=${version}`];
+}));
 mkdirSync(join(directory, "src"), { recursive: true });
 const manifest = {
   name: `@x402-typescript/${name}`,
+  private: true,
   version: "0.1.0",
   description,
   keywords: ["x402", "payments", name],
@@ -42,15 +48,15 @@ writeFileSync(join(directory, "tsconfig.json"), JSON.stringify({
   compilerOptions: { rootDir: "src", outDir: "dist/esm" },
   include: ["src/**/*.ts"],
 }, null, 2) + "\n");
-writeFileSync(join(directory, "README.md"), `# ${manifest.name}
+writeFileSync(join(directory, "README.md"), `# x402-typescript/${name}
 
 ${description.replace(/\.$/, "")}. Part of [x402-typescript](${repository}#readme), a TypeScript implementation of the x402 payment protocol.
 
 \`\`\`sh
-npm install ${manifest.name}
+npm install x402-typescript
 \`\`\`
 
-See the [quick start](${repository}#charge-for-an-endpoint), the [coverage guide](${repository}/blob/main/docs/coverage.md), and the [operations guide](${repository}/blob/main/docs/operations.md).
+Import this module from x402-typescript/${name}. See the [quick start](${repository}#charge-for-an-endpoint), the [coverage guide](${repository}/blob/main/docs/coverage.md), and the [operations guide](${repository}/blob/main/docs/operations.md).
 `);
 copyFileSync(join(root, "LICENSE"), join(directory, "LICENSE"));
 copyFileSync(join(root, "NOTICE"), join(directory, "NOTICE"));

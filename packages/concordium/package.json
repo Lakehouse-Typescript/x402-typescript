@@ -46,5 +46,6 @@
   "dependencies": {
     "@x402-typescript/core": ">=0.1.0",
     "@concordium/web-sdk": ">=12.1.1"
-  }
+  },
+  "private": true
 }

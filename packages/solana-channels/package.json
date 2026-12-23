@@ -54,11 +54,12 @@
     "access": "public"
   },
   "dependencies": {
-    "@solana/web3.js": "^1.98.0",
+    "@solana/web3.js": ">=1.98.0",
     "@x402-typescript/core": ">=0.1.0",
     "@x402-typescript/solana": ">=0.1.0",
     "@x402-typescript/storage": ">=0.1.0",
-    "bs58": "^6.0.0",
-    "tweetnacl": "^1.0.3"
-  }
+    "bs58": ">=6.0.0",
+    "tweetnacl": ">=1.0.3"
+  },
+  "private": true
 }

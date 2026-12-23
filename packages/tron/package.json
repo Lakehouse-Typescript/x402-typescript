@@ -47,5 +47,6 @@
     "@x402-typescript/core": ">=0.1.0",
     "tronweb": ">=6.5.1",
     "viem": ">=2.38.0"
-  }
+  },
+  "private": true
 }

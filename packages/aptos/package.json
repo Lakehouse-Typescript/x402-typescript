@@ -47,5 +47,6 @@
     "@x402-typescript/core": ">=0.1.0",
     "@aptos-labs/ts-sdk": ">=8.0.2",
     "@noble/hashes": ">=2.0.0"
-  }
+  },
+  "private": true
 }

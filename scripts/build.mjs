@@ -173,3 +173,4 @@ for (const pkg of ordered) {
   console.log(`Built ${pkg.manifest.name} in ${((performance.now() - started) / 1000).toFixed(1)}s`);
 }
 if (skipped) console.log(`Skipped ${skipped} unchanged ${skipped === 1 ? "package" : "packages"}`);
+if (!requested.length) await import("./build-public-package.mjs");
