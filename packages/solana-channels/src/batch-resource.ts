@@ -30,12 +30,14 @@ export class SolanaBatchResourceServer extends ResourceServer {
   override async execute<T>(
     required: PaymentRequired, input: PaymentMessage | undefined, run: () => T | Promise<T>, options: ExecutionOptions<T> = {},
   ): Promise<ExecutionResult<T>> {
-    if (!input || input.x402Version !== 2 || input.accepted.scheme !== "batch-settlement") {
-      return super.execute(required, input, run, options);
-    }
+    if (!input) return super.execute(required, input, run, options);
     let payment: ReturnType<typeof parsePayment>;
     try { payment = parsePayment(input); } catch { return super.execute(required, input, run, options); }
-    if (payment.x402Version !== 2) return super.execute(required, input, run, options);
+    if ((payment.x402Version === 2 ? payment.accepted : payment).scheme !== "batch-settlement") return super.execute(required, input, run, options);
+    // The accounting below needs the accepted terms, which a version 1 payment does not carry.
+    if (payment.x402Version !== 2) {
+      return { status: "required", required: await this.prepareRequired(this.required(required, options.version ?? 2, "invalid_x402_version")) };
+    }
     const req = payment.accepted, p = payment.payload;
     let reservation: { key: string; id: string; config: BatchChannelConfig; channel: PublicKey; snapshot: Record<string, unknown> } | undefined;
     const store = this.options.store;

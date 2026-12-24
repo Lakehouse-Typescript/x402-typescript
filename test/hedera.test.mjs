@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AccountId, AccountInfoQuery, Client, Hbar, KeyList, PrivateKey, Transaction, TransactionId, TransferTransaction } from "@hiero-ledger/sdk";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { AccountId, AccountInfoQuery, Client, Hbar, KeyList, PrivateKey, Transaction, TransactionId, TransactionRecordQuery, TransferTransaction } from "@hiero-ledger/sdk";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
 import { HederaSdkTransport, hederaExact, hederaKeySigner, parseTransaction, verifySignatures } from "x402-typescript/hedera";
 
 const network = "hedera:testnet", payer = "0.0.1001", receiver = "0.0.1002", fee = "0.0.1003", executor = "0.0.1004";
@@ -177,4 +177,42 @@ test("Hedera transport reads token relationships from the mirror node", async (t
     assert.equal(found.associated, false);
     assert.equal(found.freeAssociation, free);
   }
+});
+
+test("Hedera completes a pending purchase when the buyer sends the payment again", async () => {
+  for (const extra of [base.extra, { assetTransferMethod: "transferExecutor", executors: [executor] }]) {
+    const { client, facilitator, state, transport } = setup(), terms = { ...base, extra };
+    const server = new ResourceServer(facilitator).register(hederaExact({ network, feePayer: fee, transport, executors: [executor] }));
+    const payment = await client.create(challenge(terms)), buy = () => server.execute(challenge(terms), payment, () => "goods");
+    state.confirmed = false;
+    assert.equal((await buy()).settlement.errorReason, "settlement_pending");
+    state.confirmed = true;
+    assert.deepEqual([(await buy()).value, (await buy()).status, state.sends], ["goods", "required", 1]);
+  }
+});
+test("Hedera transport reads records from the mirror node once the consensus nodes have dropped them", async (t) => {
+  const urls = [], sdk = Client.forNetwork({ "127.0.0.1:50211": "0.0.3" }).setLedgerId("testnet");
+  t.after(() => sdk.close());
+  let queries = 0, status = 200;
+  t.mock.method(TransactionRecordQuery.prototype, "execute", async () => { queries++; throw new Error("RECORD_NOT_FOUND"); });
+  const transfer = { name: "CRYPTOTRANSFER", nonce: 0, scheduled: false, result: "SUCCESS", charged_tx_fee: 10, nft_transfers: [],
+    transfers: [{ account: fee, amount: -10, is_approval: false }, { account: "0.0.98", amount: 10, is_approval: false }],
+    token_transfers: [{ token_id: "0.0.1234", account: payer, amount: -5 }, { token_id: "0.0.1234", account: receiver, amount: 5 }],
+    staking_reward_transfers: [{ account: payer, amount: 3 }] };
+  const page = { transactions: [{ ...transfer, result: "DUPLICATE_TRANSACTION", transfers: [] }, transfer] };
+  const transport = new HederaSdkTransport({ network, client: sdk, mirrorUrl: "https://mirror.test",
+    fetcher: async (url) => { urls.push(String(url)); return Response.json(page, { status }); } });
+  const id = (seconds) => fee + "@" + seconds + ".000000001", now = Math.floor(Date.now() / 1000), old = id(now - 600);
+  assert.deepEqual(await transport.record(old), { id: old, success: true, fee: "10", nfts: false, logs: [], rewards: [{ account: payer, amount: "3" }],
+    changes: [{ asset: "0.0.0", account: fee, amount: "-10" }, { asset: "0.0.0", account: "0.0.98", amount: "10" },
+      { asset: "0.0.1234", account: payer, amount: "-5" }, { asset: "0.0.1234", account: receiver, amount: "5" }] });
+  assert.deepEqual([urls, queries], [["https://mirror.test/api/v1/transactions/0.0.1003-" + (now - 600) + "-000000001"], 0]);
+  assert.equal((await transport.record(id(now))).success, true);
+  assert.equal(queries, 1);
+  page.transactions = [{ ...transfer, name: "CONTRACTCALL" }];
+  assert.equal(await transport.record(old), undefined);
+  page.transactions = [{ ...transfer, charged_tx_fee: 2 ** 60 }];
+  assert.equal(await transport.record(old), undefined);
+  status = 404;
+  assert.equal(await transport.record(old), undefined);
 });

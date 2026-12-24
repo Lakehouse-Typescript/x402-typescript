@@ -234,8 +234,6 @@ export interface SubmitOnce {
   key: string;
   detail: string;
   now: number;
-  /** Seconds a sent transaction stays reconcilable. */
-  retention?: number;
   /** Runs before the key is claimed, and only when nothing was sent for it yet. */
   check(): Promise<void>;
   build(): Promise<VersionedTransaction>;
@@ -243,7 +241,7 @@ export interface SubmitOnce {
   confirm?(): Promise<boolean>;
   allowPayerSignature?: boolean;
 }
-const blockhashLifetime = 120;
+const blockhashLifetime = 120, retention = 3600;
 /** Sends one transaction per key. Repeating the call reconciles that transaction, and one caller gets its result. */
 export async function submitOnce(options: SubmitOnce): Promise<Submission> {
   const { connection, sponsor, store, key, detail, now } = options;
@@ -254,7 +252,7 @@ export async function submitOnce(options: SubmitOnce): Promise<Submission> {
     signature = sent; sentAt = Number(time);
   } else {
     await options.check();
-    token = await store.claim(key, now, now + (options.retention ?? blockhashLifetime));
+    token = await store.claim(key, now, now + retention);
     if (!token) throw new PaymentError("duplicate_settlement");
     try {
       const signed = await signTransaction(sponsor, await options.build(), options.allowPayerSignature === true);

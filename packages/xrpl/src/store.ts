@@ -14,7 +14,9 @@ export class MemoryXrplSettlementStore implements XrplSettlementStore {
     const token = randomHex();
     this.records.set(key, { token, lastLedger });
     if (this.records.size > 4096) {
-      for (const [name, record] of this.records) if (record.lastLedger < currentLedger) this.records.delete(name);
+      // Records of another network or use count by another clock.
+      const kind = key.slice(0, key.lastIndexOf(":") + 1);
+      for (const [name, record] of this.records) if (name.startsWith(kind) && record.lastLedger < currentLedger) this.records.delete(name);
     }
     return token;
   }

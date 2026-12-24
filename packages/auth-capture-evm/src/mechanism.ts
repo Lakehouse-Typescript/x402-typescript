@@ -248,7 +248,7 @@ export function authCaptureEvm(options: AuthCaptureOptions): Mechanism {
   }
   async function prepare(context: SettleContext): Promise<PaymentPayload> {
     const req = context.requirements, t = terms(req), p = context.payment.payload;
-    if (p.type !== undefined) return context.payment;
+    if (p.type !== undefined) return fail("payload_type");
     const data = collect(req, p, false), amount = context.amount ?? req.amount;
     if (context.phase === "deposit") {
       if (t.deferred) {
@@ -389,7 +389,7 @@ export function authCaptureEvm(options: AuthCaptureOptions): Mechanism {
     const action = await actions(context, true);
     if (!slot) return fail("payload_format");
     // Something else was already sent from the same balances, or the hold is being released.
-    const other = slot.step === "void" ? action.balances : slot.step === "collect" ? undefined : "void";
+    const other = slot.step === "void" ? action.balances : context.payment.payload.type === "capture" ? "void" : undefined;
     if (other !== undefined && await store.reference(slotKey(slot.id, other)) !== undefined) return fail("unexpected_payment_state");
     await simulate(action);
     const p = context.payment.payload, charge = Object.entries(p).filter(([name]) => chargeFields.includes(name));
@@ -432,6 +432,8 @@ export function authCaptureEvm(options: AuthCaptureOptions): Mechanism {
     errorCodes: { method: "invalid_auth_capture_evm_unsupported_asset_transfer_method", flow: "invalid_auth_capture_evm_unsupported_payment_flow" },
     ...(options.transport?.sender ? { signerAddresses: [options.transport.sender] } : {}),
     ...(Object.keys(supportedExtra).length ? { supportedExtra: { eip3009: supportedExtra, permit2: supportedExtra } } : {}),
+    // Captures, voids, and refunds are the merchant's to order. Signing one for a buyer would give the payment back.
+    validateClientPayload: (payload) => { if (payload.type !== undefined) return fail("payload_type"); },
     create, prepareSettlement: prepare, verify, settle,
     deferSettlement: (context) => deferred(context, "ready"), cancelSettlement: (context) => deferred(context, "cancelled") };
 }

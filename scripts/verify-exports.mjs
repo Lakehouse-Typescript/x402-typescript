@@ -9,7 +9,7 @@ const root = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
 const entries = Object.entries(manifest.exports).map(([subpath, conditions]) => ({
   name: `x402-typescript${subpath === "." ? "" : subpath.slice(1)}`,
-  targets: [conditions.types, conditions.import, conditions.require].map((path) => resolve(root, path)),
+  targets: [conditions.import, conditions.require].flatMap((format) => Object.values(format)).map((path) => resolve(root, path)),
 }));
 
 async function verify({ name, targets }) {

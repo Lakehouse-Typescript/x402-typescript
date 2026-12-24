@@ -93,6 +93,13 @@ export function tronExact(options: TronOptions): Mechanism {
     return { ...t, payer, expiry, validAfter, key, settlement, req, payload: p };
   }
   type Checked = Awaited<ReturnType<typeof inspect>>;
+  /** The stored transaction id, provided that transaction pays what this payment owes. A payer can sign one nonce twice. */
+  function sentFor(c: Checked, reference: string): string {
+    const [id = "", terms] = reference.split(";");
+    if (terms !== undefined && terms !== owed(c)) throw new PaymentError("duplicate_settlement");
+    return id;
+  }
+  const owed = (c: Checked) => c.asset + ":" + c.recipient + ":" + c.amount;
 
   async function preflight(c: Checked, processing: number) {
     const r = rpc();
@@ -143,7 +150,7 @@ export function tronExact(options: TronOptions): Mechanism {
       if (Date.now() >= end) break;
       await new Promise<void>((resolve) => setTimeout(resolve, Math.min(interval, end - Date.now())));
     }
-    await store.markPending(c.key, claim, id);
+    await store.markPending(c.key, claim);
     return { success: false, transaction: id, network: options.network, errorReason: "settlement_pending" };
   }
 
@@ -170,17 +177,18 @@ export function tronExact(options: TronOptions): Mechanism {
     },
     async verify(context) {
       const c = await inspect(context);
-      if (await store.reference(c.key) !== undefined) throw new PaymentError("duplicate_settlement");
-      await preflight(c, budget);
+      const existing = await store.reference(c.key);
+      if (existing === undefined) await preflight(c, budget);
+      else if (!await store.isPending(c.key, time()) || !sentFor(c, existing)) throw new PaymentError("duplicate_settlement");
       return { isValid: true, payer: tronAddress(c.payer) };
     },
     async settle(context) {
       const c = await inspect(context), t = time();
       const existing = await store.reference(c.key);
       if (existing !== undefined) {
-        const resumed = await store.resume(c.key, t);
+        const id = sentFor(c, existing), resumed = await store.resume(c.key, t);
         if (!resumed) throw new PaymentError("duplicate_settlement");
-        return observe(c, existing, resumed, true);
+        return observe(c, id, resumed, true);
       }
       const claim = await store.claim(c.key, t, Number.MAX_SAFE_INTEGER);
       if (!claim) throw new PaymentError("duplicate_settlement");
@@ -190,7 +198,7 @@ export function tronExact(options: TronOptions): Mechanism {
         const prepared = await rpc().prepare(c.settlement);
         if (!/^[0-9a-f]{64}$/.test(prepared.id)) return fail("facilitator_unavailable");
         id = prepared.id;
-        await store.markPending(c.key, claim, id);
+        await store.markPending(c.key, claim, id + ";" + owed(c));
         try { await rpc().broadcast(prepared); }
         catch (error) {
           if (error instanceof PaymentError) { await store.release(c.key, claim); throw error; }

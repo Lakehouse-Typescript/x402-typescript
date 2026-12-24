@@ -67,7 +67,7 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
     return signedBy(original, await signer.sign(transaction));
   }
 
-  async function check(context: VerifyContext, reconcile = false) {
+  async function check(context: VerifyContext) {
     const req = context.requirements, t = terms(req, options.network), payload = context.payment.payload;
     const group = decodeGroup(payload.paymentGroup), index = payload.paymentIndex;
     if (typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || index >= group.length) return fail("index");
@@ -76,7 +76,7 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
         transfer.receiver.toString() !== t.recipient || transfer.assetSender || transfer.closeRemainderTo || payment.rekeyTo) return fail("transfer");
     if (t.feePayer && payment.sender.toString() === t.feePayer) return fail("fee_payer");
     const txid = payment.txID(), key = "algorand:" + options.network + ":" + txid;
-    const previouslySubmitted = reconcile && await store.reference(key) === txid;
+    const previouslySubmitted = await store.reference(key) === txid;
     await params();
     const round = await options.transport.round();
     const ungrouped = group.map(({ txn }) => {
@@ -110,7 +110,7 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
       return result;
     }
     const retention = Math.ceil(Math.max(0, Number(payment.lastValid - round) + 2) * roundDuration * 2 / 1000);
-    return { signedGroup, txid, retention, payer: payment.sender.toString(), expired: group.some(({ txn }) => txn.lastValid < round) };
+    return { signedGroup, txid, key, retention, payer: payment.sender.toString(), expired: group.some(({ txn }) => txn.lastValid < round) };
   }
 
   async function confirm(txid: string): Promise<"confirmed" | "pending" | "failed"> {
@@ -161,12 +161,14 @@ export function algorandExact(options: AlgorandOptions): Mechanism {
     },
     async verify(context) {
       const checked = await check(context);
-      if (await store.reference("algorand:" + options.network + ":" + checked.txid) !== undefined) throw new PaymentError("duplicate_settlement");
-      await simulate(await checked.signedGroup());
+      // A buyer whose payment was pending sends it again. Settling it then reports the outcome.
+      if (await store.reference(checked.key) !== undefined) {
+        if (!await store.isPending(checked.key, Math.floor(Date.now() / 1000))) throw new PaymentError("duplicate_settlement");
+      } else await simulate(await checked.signedGroup());
       return { isValid: true, payer: checked.payer };
     },
     async settle(context) {
-      const checked = await check(context, true), key = "algorand:" + options.network + ":" + checked.txid;
+      const checked = await check(context), { key } = checked;
       const until = Math.floor(Date.now() / 1000) + Math.max(context.requirements.maxTimeoutSeconds, checked.retention) + 120;
       const claim = await store.claim(key, Math.floor(Date.now() / 1000), until);
       if (!claim) {

@@ -56,6 +56,8 @@ export class NearRpc implements NearTransport {
 
   private async query(account: string, block: NearBlock, fields: RecordValue): Promise<RecordValue> {
     const result = object(await this.request("query", { ...fields, account_id: accountId(account), block_id: block.hash }));
+    // Nodes report a failed contract call inside the result.
+    if (typeof result.error === "string") throw new NearRpcError(result.error);
     if (result.block_hash !== block.hash) throw new PaymentError("invalid_near_rpc");
     return result;
   }

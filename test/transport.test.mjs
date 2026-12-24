@@ -1,12 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { connect, createServer as createHttp2Server } from "node:http2";
 import { once } from "node:events";
 import {
   LegacyNetworks, PaymentClient, PaymentError, PaymentFacilitator, ResourceServer, parseSettlement, parseSupported, parseVerify, spendLimits,
 } from "x402-typescript/core";
 import {
-  HttpFacilitator, decodeHeader, encodeHeader, expressMiddleware, facilitatorHandler, nodeRequest, paymentHandler, wrapFetch, writeNodeResponse,
+  HttpFacilitator, decodeHeader, encodeHeader, expressMiddleware, facilitatorHandler, nodeRequest, nodeRoute, paymentHandler, wrapFetch, writeNodeResponse,
 } from "x402-typescript/http";
 import { mcpTool, wrapMcpClient } from "x402-typescript/mcp";
 import { a2aClient, a2aTask, attachPayment, readA2aReceipts } from "x402-typescript/a2a";
@@ -441,4 +442,46 @@ test("payment splits are refused unless the mechanism advertises them", async ()
   assert.equal((await verify({}, { splits: [] })).isValid, true);
   assert.equal((await verify({ supportedExtra: { test: { maxSplits: 2 } } }, { splits })).isValid, true);
   await assert.rejects(setup().client.create({ ...requiredFor(url), accepts: [{ ...terms, extra: { splits } }] }), { code: "unsupported_payment_splits" });
+});
+
+test("Node routes serve HTTP/2 requests, whose raw headers include pseudo-headers", async () => {
+  const seen = [];
+  const server = createHttp2Server(nodeRoute(async (request) => {
+    seen.push([request.url, request.headers.get("x-test"), [...request.headers.keys()].some((name) => name.startsWith(":"))]);
+    return new Response("hello");
+  }, "http://agent.test"));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const session = connect(`http://127.0.0.1:${server.address().port}`);
+  try {
+    const stream = session.request({ ":path": "/report?a=1", "x-test": "yes" });
+    let status, body = "";
+    stream.on("response", (headers) => { status = headers[":status"]; });
+    stream.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
+    stream.end();
+    await once(stream, "close");
+    assert.deepEqual([status, body], [200, "hello"]);
+    assert.deepEqual(seen, [["http://agent.test/report?a=1", "yes", false]]);
+  } finally {
+    session.close();
+    server.close();
+  }
+});
+
+test("A2A answers a version 1 payment in version 1 terms", async () => {
+  const { facilitator, mechanism } = setup(), versions = [];
+  const port = {
+    supported: () => facilitator.supported(),
+    verify: (payment, requirements, version, evidence) => { versions.push(version); return facilitator.verify(payment, requirements, version, evidence); },
+    settle: (payment, requirements, options) => { versions.push(options.version); return facilitator.settle(payment, requirements, options); },
+  };
+  const server = new ResourceServer(port).register(mechanism);
+  const pay = (network, options) => a2aTask(server, "t", attachPayment({ role: "user", parts: [] },
+    { x402Version: 1, scheme: "exact", network, payload: { proof: "test" } }, "t"), requiredFor(url),
+    () => ({ kind: "task", id: "t", status: { state: "completed" } }), options);
+  const receipt = (task) => task.status.message.metadata["x402.payment.receipts"][0];
+  const paid = await pay("base-sepolia");
+  assert.deepEqual([paid.status.state, receipt(paid).network, versions], ["completed", "base-sepolia", [1, 1]]);
+  const refused = await pay("base");
+  assert.deepEqual([refused.status.state, receipt(refused).network], ["failed", "base"]);
 });

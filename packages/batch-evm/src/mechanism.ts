@@ -3,13 +3,13 @@ import {
   recoverTypedDataAddress, zeroAddress,
 } from "viem";
 import {
-  PaymentError, canonical, errorCode, isAtomicAmount, isObject, outcomeUnknown, randomHex, sha256,
+  MemorySettlementStore, PaymentError, SentTransactions, canonical, errorCode, isAtomicAmount, isObject, outcomeUnknown, randomHex, sha256,
 } from "@x402-typescript/core";
 import type {
-  CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, Settlement, SettleContext, VerifyContext, VerifyResult,
+  CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, Settlement, SettlementStore, SettleContext, VerifyContext, VerifyResult,
 } from "@x402-typescript/core";
 import {
-  address, authorizationData, chainId, hex, permit2, permitNonce, uint,
+  address, authorizationData, chainId, hex, isMined, permit2, permitNonce, uint,
 } from "@x402-typescript/evm";
 import type { ContractCall, EvmSigner, EvmTransport, TypedMessage } from "@x402-typescript/evm";
 import {
@@ -17,6 +17,7 @@ import {
   eq, erc3009Collector, fail, parseConfig, parseVoucher, permit2Collector, refundData, u128, voucherData,
 } from "./codec.js";
 import type { Claim } from "./codec.js";
+import { leaving, noteRefund } from "./storage.js";
 import type { BatchRecord, BatchStore, ChannelConfig, Voucher } from "./storage.js";
 
 export interface ChannelSnapshot {
@@ -31,6 +32,11 @@ export interface BatchOptions {
   receiverSigner?: EvmSigner;
   refundSigner?: EvmSigner;
   store?: BatchStore;
+  /**
+   * Remembers sent deposits and refunds whose outcome is unknown, so that a retry looks them up instead of sending them again.
+   * The default lives in memory. Facilitators that run several processes should share one.
+   */
+  transactions?: SettlementStore;
   managed?: { receiverAuthorizer: Address; withdrawDelay: number; delegatedRefund?: boolean };
   authenticatedCaller?: () => Promise<string | undefined>;
   clientChannel?: (requirements: PaymentRequirements) => Promise<{ config: ChannelConfig; charged: string }>;
@@ -44,7 +50,11 @@ const events = parseAbi([
   "event Settled(address indexed receiver,address indexed token,address indexed sender,uint128 amount)",
   "event Refunded(bytes32 indexed channelId,address indexed sender,uint128 amount)",
   "event Deposited(bytes32 indexed channelId,address indexed sender,uint128 amount,uint128 newBalance)",
+  "event Claimed(bytes32 indexed channelId,address indexed sender,uint128 claimAmount,uint128 newTotalClaimed)",
 ]);
+/** How long a sent transaction with an unknown outcome is remembered. */
+const pendingSeconds = 3600;
+interface Slot { key: string; binding: string }
 const erc1271 = parseAbi(["function isValidSignature(bytes32 hash,bytes signature) view returns (bytes4)"]);
 const halfOrder = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 async function recovers(signer: Address, data: TypedMessage, sig: Hex): Promise<boolean> {
@@ -59,6 +69,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
   const { network, store } = options;
   const contract = address(options.contract ?? batchContract);
   const now = options.now ?? (() => Math.floor(Date.now() / 1000));
+  const sent = new SentTransactions(options.transactions ?? new MemorySettlementStore(), now);
   const chain = chainId({ network } as PaymentRequirements);
   function rpc(): EvmTransport { return options.transport ?? fail("rpc_unavailable"); }
   async function checkChain() { if (await rpc().chainId() !== chain) return fail("network"); }
@@ -142,16 +153,21 @@ export function batchEvm(options: BatchOptions): Mechanism {
     const deposit = p.type === "deposit" && isObject(p.deposit) ? u128(p.deposit.amount) : 0n;
     if (p.type === "deposit" && !deposit) return fail("deposit_payload");
     const balance = u128(snapshotValue.balance), claimed = u128(snapshotValue.totalClaimed), refunding = p.type === "refund";
+    // Once a resent deposit has landed, the balance already includes it.
+    const slot = p.type === "deposit" ? await depositSlot(context, voucher.channelId) : undefined, before = slot && await sentBefore(slot);
+    const incoming = before && await isMined(rpc(), before.transaction) ? 0n : deposit;
     const reject = (reason: string): never => { throw new ChannelError(reason, config.payer, snapshotValue); };
     if (p.type !== "deposit" && !balance) return reject("channel_not_found");
     if (!refunding && snapshotValue.withdrawRequestedAt) return reject("withdrawal_pending");
-    if (ceiling > balance + deposit) return reject("cumulative_exceeds_balance");
+    if (ceiling > balance + incoming) return reject("cumulative_exceeds_balance");
     if (refunding ? ceiling < claimed : ceiling <= claimed || ceiling < claimed + u128(paymentMax(context))) return reject("cumulative_below_claimed");
+    // The server fills these in. A buyer's own claim could state less than was charged.
+    if (refunding && submittedByClient && p.claims !== undefined) return fail("refund_payload");
     if (refunding && p.amount !== undefined && (!isAtomicAmount(p.amount) || p.amount === "0")) return fail("refund_amount_invalid");
     const claim = refunding ? refundClaim(context, config, voucher) : undefined;
     if (refunding && balance <= (claim && u128(claim.totalClaimed) > claimed ? u128(claim.totalClaimed) : claimed)) return reject("refund_no_balance");
     const depositTx = p.type === "deposit" ? depositCall(req, config, voucher, p.deposit) : undefined;
-    return { config, voucher, snapshot: snapshotValue, deposit: deposit.toString(), depositTx, claim, type: p.type as "deposit" | "voucher" | "refund" };
+    return { config, voucher, snapshot: snapshotValue, deposit: deposit.toString(), depositTx, slot, before, capacity: balance + incoming, reject, claim, type: p.type as "deposit" | "voucher" | "refund" };
   }
   function parseClaim(value: unknown): Claim {
     if (!isObject(value) || !isObject(value.voucher)) return fail("claim_payload");
@@ -182,6 +198,24 @@ export function batchEvm(options: BatchOptions): Mechanism {
   async function fingerprint(context: VerifyContext): Promise<string> {
     const { type, channelConfig, voucher, deposit = null } = context.payment.payload;
     return sha256(encoder.encode(canonical({ accepted: context.payment.accepted, type, channelConfig, voucher, deposit })));
+  }
+  const slotKey = (...parts: string[]) => ["batch-evm", network, contract, ...parts].join(":").toLowerCase();
+  async function depositSlot(context: VerifyContext, id: Hex): Promise<Slot> {
+    const deposit = await sha256(encoder.encode(canonical(context.payment.payload.deposit ?? null)));
+    return { key: slotKey("deposit", id, deposit), binding: await fingerprint(context) };
+  }
+  /** What was sent for this payment, unless a request already got its outcome. */
+  async function sentBefore({ key: name, binding }: Slot): Promise<{ reference: string; transaction: Hex } | undefined> {
+    const reference = await sent.find(name);
+    if (reference === undefined) return undefined;
+    const [transaction, bound] = reference.split("|");
+    return bound === binding ? { reference, transaction: transaction as Hex } : fail("duplicate_settlement");
+  }
+  /** Money that a refund may still take out of the channel cannot pay for anything else. */
+  function admit(record: BatchRecord, data: Awaited<ReturnType<typeof inspect>>): void {
+    const refund = leaving(record, data.snapshot.refundNonce);
+    if (!refund) delete record.refund;
+    else if (data.type !== "refund" && u128(data.voucher.maxClaimableAmount) + refund > data.capacity) data.reject("cumulative_exceeds_balance");
   }
   function managed(req: PaymentRequirements) {
     if (req.extra?.voucherManager !== "facilitator") return false;
@@ -275,7 +309,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
   }
   async function check(context: VerifyContext): Promise<VerifyResult> {
     const data = await inspect(context, true);
-    if (data.depositTx) try { await rpc().simulate(data.depositTx); } catch { return fail("deposit_simulation_failed"); }
+    if (data.depositTx && !data.before) try { await rpc().simulate(data.depositTx); } catch { return fail("deposit_simulation_failed"); }
     const basic = { isValid: true, payer: data.config.payer, extra: { ...stateFor(data.snapshot) } };
     if (!managed(context.requirements)) return basic;
     if (!store) return fail("store_required");
@@ -288,6 +322,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
       if (record.pending && record.pending.expires > now()) return fail("channel_busy");
       const expected = u128(record.charged) + (data.type === "refund" ? 0n : u128(paymentMax(context)));
       if (u128(data.voucher.maxClaimableAmount) !== expected) return { record, result: mismatch(data.snapshot, record) };
+      admit(record, data);
       const pendingId = ("0x" + randomHex()) as Hex;
       record.pending = { id: pendingId, fingerprint: fp, expires: now() + context.requirements.maxTimeoutSeconds };
       return { record, result: { ...basic, extra: { ...stateFor(data.snapshot, record), pendingId } } };
@@ -299,6 +334,10 @@ export function batchEvm(options: BatchOptions): Mechanism {
     let payload = { ...context.payment.payload };
     if (extra?.pendingId) {
       payload = { ...payload, pendingId: extra.pendingId, ...(context.phase === "cancel" ? { cancel: true } : {}) };
+    }
+    if (payload.type === "refund") {
+      const { claims: _claims, refundNonce: _nonce, refundAuthorizerSignature: _refund, claimAuthorizerSignature: _claim, ...own } = payload;
+      payload = own;
     }
     if (payload.type === "refund" && extra && isObject(payload.voucher)) {
       const config = parseConfig(payload.channelConfig), voucher = parseVoucher(payload.voucher);
@@ -322,17 +361,26 @@ export function batchEvm(options: BatchOptions): Mechanism {
     return { ...context.payment, payload };
   }
 
-  async function submit(kind: "deposit" | "refund" | "claim" | "settle", transactionCall: ContractCall): Promise<{ transaction: Hex | ""; success: boolean; errorReason?: string }> {
+  async function submit(kind: "deposit" | "refund" | "claim" | "settle", transactionCall: ContractCall, slot?: Slot): Promise<{ transaction: Hex | ""; success: boolean; errorReason?: string }> {
     const failed = (reason: string, transaction: Hex | "" = "") => ({ transaction, success: false, errorReason: "invalid_batch_settlement_evm_" + reason });
-    try { await rpc().simulate(transactionCall); } catch { return failed(kind + "_simulation_failed"); }
-    let transaction: Hex;
-    try { transaction = await rpc().send(transactionCall); }
-    catch (error) {
-      return errorCode(error, "") === outcomeUnknown ? { transaction: "", success: false, errorReason: outcomeUnknown } : failed(kind + "_transaction_failed");
+    const before = slot && await sentBefore(slot);
+    let transaction = before?.transaction, reference = before?.reference;
+    if (!transaction) {
+      try { await rpc().simulate(transactionCall); } catch { return failed(kind + "_simulation_failed"); }
+      const send = async () => { transaction = await rpc().send(transactionCall); return transaction + "|" + slot?.binding; };
+      try { reference = slot ? await sent.send(slot.key, now() + pendingSeconds, send) : await send(); }
+      catch (error) {
+        return errorCode(error, "") === outcomeUnknown ? { transaction: "", success: false, errorReason: outcomeUnknown } : failed(kind + "_transaction_failed");
+      }
+      if (!transaction) return fail("duplicate_settlement");
     }
-    try {
-      return await rpc().confirm(transaction) === "success" ? { transaction, success: true } : failed("transaction_reverted", transaction);
-    } catch { return { transaction, success: false, errorReason: "settlement_pending" }; }
+    let success: boolean;
+    try { success = await rpc().confirm(transaction) === "success"; } catch { return { transaction, success: false, errorReason: "settlement_pending" }; }
+    const first = !slot || await sent.collect(slot.key, reference!, true).catch(() => undefined);
+    if (!success) return failed("transaction_reverted", transaction);
+    // Without an answer from the store, another request may have reported this transaction. It can be asked for again.
+    if (first === undefined) return { transaction, success: false, errorReason: "settlement_pending" };
+    return first ? { transaction, success: true } : fail("duplicate_settlement");
   }
 
   async function settle(context: SettleContext): Promise<Settlement> {
@@ -362,6 +410,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
         if (p.pendingId !== undefined && (!record.pending || p.pendingId !== record.pending.id)) return fail("pending_id_mismatch");
         const expected = u128(record.charged) + (data.type === "refund" ? 0n : u128(context.payment.accepted.amount));
         if (u128(data.voucher.maxClaimableAmount) !== expected) return fail("cumulative_amount_mismatch");
+        if (p.cancel !== true) admit(record, data);
         if (p.cancel === true) {
           delete record.pending;
           return { record, result: { success: true, transaction: "", network, amount: "", extra: { chargedAmount: "0", channelState: stateFor(data.snapshot, record), chargeCount: record.chargeCount } } };
@@ -370,8 +419,10 @@ export function batchEvm(options: BatchOptions): Mechanism {
           if (!(error instanceof PaymentError)) throw error;
           return { success: false, transaction: "", network, payer: data.config.payer, errorReason: error.code };
         });
+        if (data.type === "refund") noteRefund(record, p.refundNonce ?? data.snapshot.refundNonce, p.amount ?? result.amount, result);
         if (!result.success) {
-          if (result.errorReason !== "settlement_pending") delete record.pending;
+          // Nothing was charged. An unresolved refund keeps its amount out of reach on its own.
+          delete record.pending;
           return { record, result };
         }
         if (data.type === "refund") {
@@ -393,7 +444,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
     const base = { network, payer: data.config.payer };
     if (data.type === "voucher") return { ...base, success: true, transaction: "", amount: "", extra: { channelState: stateFor(data.snapshot) } };
     if (data.type === "deposit" && data.depositTx) {
-      const result = await submit("deposit", data.depositTx);
+      const result = await submit("deposit", data.depositTx, data.slot);
       return { ...base, ...result, amount: data.deposit, asset: data.config.token,
         ...(result.success ? { extra: { channelState: await settledState(data.voucher.channelId, result.transaction as Hex) } } : {}) };
     }
@@ -435,7 +486,8 @@ export function batchEvm(options: BatchOptions): Mechanism {
       await signFor(options.receiverSigner, config.receiverAuthorizer, typed);
     calls.push(encodeFunctionData({ abi: batchAbi, functionName: "refundWithSignature",
       args: [config, u128(value), uint(nonce), chainRefundSig] } as never));
-    const result = await submit("refund", call("multicall", [calls])), base = { network, payer: config.payer };
+    const slot = { key: slotKey("refund", voucher.channelId, nonce), binding: value + ":" + (claiming ? claim.totalClaimed : "") };
+    const result = await submit("refund", call("multicall", [calls]), slot), base = { network, payer: config.payer };
     if (!result.success) return { ...base, ...result, amount: value };
     const moved = rpc().logs ? await receiptEvents(result.transaction as Hex).then((found) => found.reduce((sum, e) =>
       e.eventName === "Refunded" && eq(e.args.channelId, voucher.channelId) ? sum + e.args.amount : sum, 0n), () => undefined) : undefined;
@@ -469,8 +521,22 @@ export function batchEvm(options: BatchOptions): Mechanism {
     const signatureValue = p.claimAuthorizerSignature !== undefined ? hex(p.claimAuthorizerSignature)
       : options.receiverSigner && eq(options.receiverSigner.address, authorizer) ? await options.receiverSigner.signTypedData(typed) : undefined;
     if (signatureValue && !await signedBy(authorizer, typed, signatureValue)) return fail("claim_authorizer_signature");
+    const rows = claims.map((c) => ({ id: channelId(network, c.voucher.channel, contract), total: u128(c.totalClaimed) }));
+    const counts = new Map<Hex, number>();
+    if (store) for (const { id } of rows) {
+      if (!counts.has(id)) counts.set(id, await store.update(key(id), async (record) => ({ ...(record ? { record } : {}), result: record?.chargeCount ?? 0 })));
+    }
     const result = await submit("claim", call(signatureValue ? "claimWithSignature" : "claim",
       signatureValue ? [contractClaims, signatureValue] : [contractClaims]));
+    if (store && result.success && rpc().logs) {
+      // Only a row that moved the total leaves an event. Charges made since the snapshot stay counted for the next claim.
+      const landed = await receiptEvents(result.transaction as Hex).catch(() => []);
+      for (const [id, count] of counts) {
+        if (!count || !landed.some((e) => e.eventName === "Claimed" && eq(e.args.channelId, id) &&
+            rows.some((row) => row.id === id && row.total === e.args.newTotalClaimed))) continue;
+        await store.update(key(id), async (record) => ({ ...(record ? { record: { ...record, chargeCount: Math.max(0, record.chargeCount - count) } } : {}), result: undefined }));
+      }
+    }
     const channel = claims.length === 1 && result.errorReason === "invalid_batch_settlement_evm_claim_simulation_failed"
       ? await snapshot(channelId(network, claims[0]!.voucher.channel, contract)).catch(() => undefined) : undefined;
     return { ...result, network, amount: "", ...(channel ? { extra: { channelState: stateFor(channel) } } : {}) };

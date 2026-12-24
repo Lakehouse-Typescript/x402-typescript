@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PrivateKey, KeyAlgorithm, Transaction } from "casper-js-sdk";
-import { PaymentClient, PaymentError, PaymentFacilitator } from "x402-typescript/core";
+import { PaymentClient, PaymentError, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
 import { CasperRpc, buildCasperTransaction, casperAccount, casperAllowanceKey, casperBalanceKey, casperExact, casperExactDigest,
   casperKeySigner, casperNonceKey, casperUpto, casperUptoDigest, verifyCasperSignature } from "x402-typescript/casper";
 
@@ -326,4 +326,42 @@ test("Casper digests match the reference vector and a signature settled on testn
   const signature = "02ade0709deba2b0f059454ddcf593ae78afeabf1eb498568f7db3ea258ab6e76437ca4e3427996586f20cc5539bc3f3f3731c3ce3bce76a62b78398941a78a400";
   assert.equal(verifyCasperSignature(publicKey, signature, digest, from), true);
   assert.equal(verifyCasperSignature(publicKey, signature, casperUptoDigest(network, "6398a5df8bfafac003ecbb5a691fe7d10fa3f65f35a75471b757d0d39ffca4ae", { ...permit, nonce: "1" }).digest, from), false);
+});
+
+test("Casper does not count a payment that reuses the nonce of another one", async () => {
+  const sign = (terms, nonce, to) => {
+    const now = Math.floor(Date.now() / 1000), key = casperKeySigner(payer);
+    const auth = { from: payerAddress, to, value: terms.amount, validAfter: String(now - 60), validBefore: String(now + 55), nonce };
+    const signature = Buffer.from(key.signDigest(casperExactDigest(network, asset, "Token", "1", auth))).toString("hex");
+    return { x402Version: 2, accepted: terms, payload: { authorization: auth, publicKey: key.publicKey, signature } };
+  };
+  const { facilitator, calls, records } = setup(), nonce = "77".repeat(32), accomplice = "00" + "55".repeat(32);
+  const small = { ...exact, amount: "1", payTo: accomplice };
+  const paid = sign(small, nonce, accomplice), claimed = sign(exact, nonce, recipient);
+  assert.equal((await facilitator.verify(claimed, exact)).isValid, true);
+  calls.status = "pending";
+  const pending = await facilitator.settle(paid, small);
+  assert.equal(pending.errorReason, "settlement_pending");
+  records.set(pending.transaction, "success");
+  assert.equal((await facilitator.verify(claimed, exact)).invalidReason, "duplicate_settlement");
+  assert.equal((await facilitator.settle(claimed, exact)).errorReason, "duplicate_settlement");
+  const settled = await facilitator.settle(paid, small);
+  assert.deepEqual([settled.success, settled.amount, calls.submits], [true, "1", 1]);
+});
+
+test("Casper completes a pending purchase on retry and reports the amount that was charged", async () => {
+  for (const terms of [exact, upto]) {
+    const { buyer, facilitator, calls, records, deployment, base } = setup();
+    const server = new ResourceServer(facilitator).register(casperExact(base)).register(casperUpto({ ...base, deployment }));
+    const payment = await buyer.create(challenge(terms));
+    const buy = (amount) => server.execute(challenge(terms), payment, () => "goods", terms === upto ? { amount: () => amount } : {});
+    calls.status = "pending";
+    const first = await buy("20");
+    assert.deepEqual([first.status, first.settlement.errorReason], ["required", "settlement_pending"]);
+    records.set(first.settlement.transaction, "success");
+    const second = await buy("35");
+    assert.deepEqual([second.status, second.value, second.settlement.amount], ["ok", "goods", terms === upto ? "20" : "100"]);
+    assert.equal((await buy("20")).status, "required");
+    assert.equal(calls.submits, 1);
+  }
 });

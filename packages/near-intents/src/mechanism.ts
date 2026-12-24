@@ -277,7 +277,8 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
     }
     if (state !== "SUCCESS") return fail("invalid_exact_near_intents_quote_mismatch");
     const swaps = record(status.swapDetails);
-    if (BigInt(atomic(swaps.amountOut)) < BigInt(map.dest.amount)) return fail("invalid_exact_near_intents_quote_mismatch");
+    // The service may leave the delivered amount empty. Its status already says that the exact output was delivered.
+    if ((swaps.amountOut ?? null) !== null && BigInt(atomic(swaps.amountOut)) < BigInt(map.dest.amount)) return fail("invalid_exact_near_intents_quote_mismatch");
     const hashes = swaps.destinationChainTxHashes;
     const hash = Array.isArray(hashes) && isObject(hashes[0]) && typeof hashes[0].hash === "string" ? hashes[0].hash : undefined;
     if (now() > expiry) return fail("invalid_exact_transaction_proof_credential");

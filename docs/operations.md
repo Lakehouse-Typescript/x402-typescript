@@ -26,6 +26,8 @@ When a client opens a Solana channel, save `payload.channelConfig` before sendin
 
 File stores and submission locks keep a lock directory while they work. When the process holding a lock has died on the same machine, the next process takes the lock over. A lock left by another host, another container, an earlier boot, or a worker thread that was terminated cannot be checked and is reported as busy with its path. Confirm that its owner is gone before removing that directory. Stop every process that shares a store before upgrading from a version whose locks were empty directories.
 
+File stores keep expired records on disk, so include their directories in capacity planning.
+
 ## Facilitators
 
 `HttpFacilitator` waits 120 seconds for an answer because settlement can include on-chain confirmation. Set `timeoutMs` to change this, and keep it longer than the facilitator waits for a confirmation. A timeout leaves the outcome unknown, so reconcile the payment before asking for a new one.
@@ -38,7 +40,7 @@ const facilitator = new PaymentFacilitator({
 });
 ```
 
-A facilitator can process extensions after a successful verification or settlement. `advertiseExtension("bazaar", (payment) => catalog.ingest(payment))` lists paid resources in a `DiscoveryCatalog`. Outcomes return to the resource server in the `EXTENSION-RESPONSES` header, reach the `onExtensionResponses` option of `ResourceServer`, and are never sent to the buyer.
+A facilitator can process extensions after a successful verification or settlement. `advertiseExtension("bazaar", (payment) => catalog.ingest(payment))` lists paid resources in a `DiscoveryCatalog`. The catalog refuses schemas that would take too long to check, such as those with more than 1,000 nested objects or with regular expressions. Outcomes return to the resource server in the `EXTENSION-RESPONSES` header, reach the `onExtensionResponses` option of `ResourceServer`, and are never sent to the buyer.
 
 ## HTTP header size
 
@@ -49,6 +51,8 @@ Payment challenges travel in the `PAYMENT-REQUIRED` header. Keep the encoded hea
 Configure fee ceilings, confirmation requirements, and timeouts for the network and deployment. A payment response can arrive before finality on some networks.
 
 `settlement_pending` means that a transaction was submitted, or may have been, and its outcome is unknown. The resource server asks the facilitator once more, and the facilitator looks that transaction up. If the outcome is still unknown, the buyer is refused and the receipt names the transaction. The buyer can send the same payment again. The operation then runs again, and the purchase completes once the transaction has landed. On EVM networks, Solana, and XRPL, a payment that expired without landing is refused before the operation runs. Check the hash on the chain before creating a new payment.
+
+Two payments cannot be completed by sending them again. Atto's specification refuses a pending payment at verification, so the merchant calls `settle` on the facilitator with the same payment to learn its outcome. A Solana `upto` claim closes the channel that a new verification needs, so look up the transaction that the receipt names.
 
 The facilitator remembers such a payment for a limited time. On EVM networks, Solana, and XRPL that is one hour. For `authCaptureEvm` it is one hour after the capture deadline, or after the refund deadline for a refund. On other networks it ends some time after the payment itself expires. A payment that landed and is sent again later is refused, so reconcile it by its hash.
 
@@ -68,7 +72,7 @@ Pass `store` to `evmMechanism` and `authCaptureEvm` when several processes settl
 
 `authCaptureEvm` signs captures, voids, and refunds for the merchant only when `authenticateAuthorizerRequest(operation, info)` returns true. When a capture succeeds and the void of the remainder fails, the receipt carries `extra.remainderVoided: false`, and the remainder stays held until it is voided or expires.
 
-`batchEvm` refuses `claim`, `settle`, and unsigned `refund` operations until `authorizeOperation` allows them. Claims are not scheduled automatically: collect vouchers and submit `claim` before a payer's withdrawal delay ends.
+`batchEvm` refuses `claim`, `settle`, and unsigned `refund` operations until `authorizeOperation` allows them. Claims are not scheduled automatically: collect vouchers and submit `claim` before a payer's withdrawal delay ends. Until the outcome of a refund is known, its amount cannot pay for new requests. `store` holds the charges, and `transactions` holds sent deposits and refunds whose outcome is unknown. Share both between the processes of one facilitator.
 
 For `clearing`, `maxFee` is `"0"` by default, which refuses every operator fee. Set it to the highest fee the client may pay. A client keeps one unresolved payment at a time and calls `reconcile` before it pays again.
 
@@ -76,7 +80,7 @@ For `clearing`, `maxFee` is `"0"` by default, which refuses every operator fee. 
 
 Run `npm run check` and `npm run verify:exports` before publishing. Exercise each deployed binding on its test network with funded accounts and verify the resulting transfers, fees, replay protection, and recovery behavior.
 
-Run `npm audit --omit=dev` and review upstream advisories as part of each release. Keep the lockfile current when updating network SDKs.
+Run `npm audit --omit=dev` and review upstream advisories as part of each release. Keep the lockfile current when updating network SDKs. Dependency ranges have no upper bound unless a package states one, so new installations receive SDK versions that the lockfile does not cover. Run `npm outdated` before a release. When an SDK's new major version does not work, add an upper bound such as `>=1.98.0 <2.0.0` to the package that uses it and run `npm run sync:package`.
 
 For TypeScript projects using NodeNext resolution, `skipLibCheck` accommodates the declarations shipped by the Keeta, TRON, and Aptos SDKs while preserving application type checking.
 
@@ -120,7 +124,7 @@ For Keeta, configure trusted network clients and fee-payer `UserClient` instance
 
 For Casper, configure a trusted node and a speculative-execution endpoint. Set the relayer's payment budget and share a `FileSettlementStore` across facilitators. Upto deployments use operator-pinned Permit2 and proxy package hashes. The facilitator checks their lock status, chain name, entry points, and proxy link. Clients approve the Permit2 package on the token before signing an upto authorization. `buildCasperTransaction` can construct the approval transaction for the client's signer.
 
-For Hedera, set `mirrorUrl`. Settlement is confirmed from the mirror node's record, and token association, balance, freeze, and KYC state are read from it. Without it, a submitted transfer stays pending. Payments name accounts by number; account aliases are refused.
+For Hedera, set `mirrorUrl`. Settlement is confirmed from the mirror node's record, and token association, balance, freeze, and KYC state are read from it. Without it, a submitted transfer stays pending. Records come from the consensus nodes for three minutes and from the mirror node after that. The mirror node does not list the transfers inside a contract call, so look up a `transferExecutor` payment within those three minutes. Payments name accounts by number; account aliases are refused.
 
 For TON, the relay attaches the emulated cost of each payment. `jettonGas` (0.03 TON by default) is what the client attaches to the transfer, and `maxRelayCost` (0.2 TON by default) caps what the facilitator spends on one payment, including any `forwardTonAmount` the merchant asks for. A relay settles one payment at a time.
 

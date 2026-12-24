@@ -145,7 +145,7 @@ export function solanaUpto(options: SolanaUptoOptions): Mechanism {
   async function create({ requirements: req }: CreateContext) {
     if (!wallet) return fail("wallet_unavailable");
     const t = terms(req), extra = req.extra ?? {}, versions = extra.transactionVersions === undefined ? [0] : extra.transactionVersions;
-    if (!Array.isArray(versions) || !versions.includes(0)) throw new PaymentError("unsupported_transaction_version");
+    if (!Array.isArray(versions) || !versions.every((version) => version === 0 || version === 1) || !versions.includes(0)) throw new PaymentError("unsupported_transaction_version");
     await checkNetwork(options); await checkMint(connection, t.binding.mint, t.binding.tokenProgram);
     const slot = await chooseOpenSlot(connection, extra.recentSlot);
     const salt = BigInt("0x" + randomHex(8));

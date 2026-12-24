@@ -168,6 +168,8 @@ export interface Mechanism {
   dynamicExtra?: readonly string[];
   requiresResourceBinding?: readonly string[];
   validatePaymentBinding?(payment: PaymentPayload, requirements: PaymentRequirements): void;
+  /** Resource servers call this before anything else happens. It refuses payloads that only the server may send to the facilitator. */
+  validateClientPayload?(payload: JsonObject): void;
   prepareRequired?(requirements: PaymentRequirements): Promise<PaymentRequirements>;
   create?(context: CreateContext): Promise<CreatedPayment>;
   prepareSettlement?(context: SettleContext): PaymentPayload | Promise<PaymentPayload>;

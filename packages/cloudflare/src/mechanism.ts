@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { KeyObject } from "node:crypto";
-import { canonical, isAtomicAmount, isObject, PaymentError, randomHex } from "@x402-typescript/core";
+import { alignDefaults, canonical, isAtomicAmount, isObject, parsePayment, PaymentError, randomHex } from "@x402-typescript/core";
 import type {
   HttpRequestEvidence, Mechanism, PaymentMessage, PaymentRequirements, SettleContext, VerifyContext,
 } from "@x402-typescript/core";
@@ -58,6 +58,7 @@ export interface CloudflareOptions {
   allowAuthorityOnly?: boolean;
 }
 
+const defaultMethod = "default", methods: Mechanism["methods"] = { default: { defaultFlow: "authorization", flows: ["authorization"] } };
 export function cloudflareBatch(options: CloudflareOptions = {}): Mechanism {
   const age = options.maxAgeSeconds ?? 60, skew = options.skewSeconds ?? 5;
   if (!Number.isSafeInteger(age) || age < 1 || age > 3600 || !Number.isSafeInteger(skew) || skew < 0 || skew > 60) return fail("invalid_payment_requirements");
@@ -109,17 +110,18 @@ export function cloudflareBatch(options: CloudflareOptions = {}): Mechanism {
       if (Object.keys(evidence.headers).length !== names.length || names.some((name) =>
         typeof evidence.headers[name] !== "string" || !evidence.headers[name] || evidence.headers[name]!.length > 131072)) return fail("invalid_signature");
       request = new Request(url, { method: evidence.method, headers: evidence.headers });
-      const decoded = decodeHeader(evidence.headers["payment-signature"]!);
-      if (!isObject(decoded) || decoded.x402Version !== 2 || canonical(decoded.accepted) !== canonical(payment.accepted) ||
+      const decoded = parsePayment(decodeHeader(evidence.headers["payment-signature"]!));
+      // The resource server restates defaults in `accepted` and describes the resource itself, so only its URL has to agree.
+      if (decoded.x402Version !== 2 ||
+          canonical(alignDefaults(decoded.accepted, payment.accepted, { defaultMethod, methods })) !== canonical(payment.accepted) ||
           canonical(decoded.payload) !== canonical(payment.payload) || canonical(decoded.extensions ?? {}) !== canonical(payment.extensions ?? {}) ||
-          (decoded.resource !== undefined && canonical(decoded.resource) !== canonical(payment.resource))) return fail("invalid_payment_signature");
+          (decoded.resource !== undefined && decoded.resource.url !== payment.resource?.url)) return fail("invalid_payment_signature");
     } catch { return fail("invalid_payment_signature"); }
     return request;
   }
   const storeKey = (id: string) => "cloudflare:402:" + id;
   return {
-    scheme: "batch-settlement", network: cloudflareNetwork, defaultMethod: "default",
-    methods: { default: { defaultFlow: "authorization", flows: ["authorization"] } },
+    scheme: "batch-settlement", network: cloudflareNetwork, defaultMethod, methods,
     async create(context) {
       if (context.version !== 2) return fail("invalid_x402_version");
       terms(context.requirements);

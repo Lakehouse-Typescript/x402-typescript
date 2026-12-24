@@ -150,7 +150,7 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     return value === undefined ? 0n : uint(value);
   }
 
-  type Local = { payer: string; deadline: number; nonce: string; key: string; call: CasperCall; amount: bigint; max: bigint;
+  type Local = { payer: string; deadline: number; nonce: string; key: string; digest: string; call: CasperCall; amount: bigint; max: bigint;
     asset: string; recipient: string; name?: string; version?: string; validAfter: number; exact?: CasperAuthorization; permit?: CasperPermit };
 
   function local(context: VerifyContext, settling: boolean, requested?: string): Local {
@@ -160,31 +160,55 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     const max = uint(context.payment.accepted.amount), amount = requested === undefined ? t.amount : uint(requested);
     if (scheme === "exact") {
       const payer = casperAccount(publicKey), exact = authFrom(payload.authorization);
-      if (!("name" in t) || exact.from !== payer || exact.to !== t.recipient || uint(exact.value) !== t.amount ||
-          amount !== t.amount || !verifyCasperSignature(publicKey, signature,
-            casperExactDigest(options.network, t.asset, t.name!, t.version!, exact), exact.from)) return fail("signature");
+      if (!("name" in t)) return fail("signature");
+      const digest = casperExactDigest(options.network, t.asset, t.name!, t.version!, exact);
+      if (exact.from !== payer || exact.to !== t.recipient || uint(exact.value) !== t.amount ||
+          amount !== t.amount || !verifyCasperSignature(publicKey, signature, digest, exact.from)) return fail("signature");
       const deadline = seconds(exact.validBefore), validAfter = seconds(exact.validAfter);
       if (deadline <= validAfter) return fail("time");
       const key = "casper:exact:" + options.network + ":" + t.asset + ":" + payer + ":" + exact.nonce;
-      return { payer, deadline, validAfter, nonce: exact.nonce, key, amount, max, asset: t.asset, recipient: t.recipient,
+      return { payer, deadline, validAfter, nonce: exact.nonce, key, digest: bytesToHex(digest), amount, max, asset: t.asset, recipient: t.recipient,
         name: t.name, version: t.version!, exact, call: { kind: "exact", asset: t.asset, authorization: exact, publicKey, signature } };
     }
     if (!pinned || !("facilitator" in t)) return fail("deployment");
     const permit = read(() => permitFrom(payload.permit2Authorization), "invalid_payload"), payer = permit.from;
+    const { digest } = casperUptoDigest(options.network, pinned.permit2, permit);
     const code = permit.permitted.token !== "01" + t.asset ? "permit2_token_mismatch"
       : permit.witness.to !== t.recipient ? "invalid_permit2_recipient_mismatch"
       : permit.witness.facilitator !== t.facilitator || t.facilitator !== options.chain.relayerAddress ? "upto_facilitator_mismatch"
       : permit.spender !== "01" + pinned.proxy ? "invalid_permit2_spender"
       : payer === t.recipient ? "invalid_upto_casper_payload_self_payment"
-      : !verifyCasperSignature(publicKey, signature, casperUptoDigest(options.network, pinned.permit2, permit).digest, payer) ? "invalid_permit2_signature"
+      : !verifyCasperSignature(publicKey, signature, digest, payer) ? "invalid_permit2_signature"
       : uint(permit.permitted.amount) !== max || max === 0n || (!settling && t.amount !== max) ? "permit2_amount_mismatch"
       : amount > max || t.amount > max || (requested !== undefined && t.amount !== max && amount !== t.amount)
         ? "invalid_upto_casper_payload_settlement_exceeds_amount" : undefined;
     if (code) throw new PaymentError(code);
     const deadline = seconds(permit.deadline), validAfter = seconds(permit.witness.validAfter);
     const key = "casper:upto:" + options.network + ":" + pinned.permit2 + ":" + payer + ":" + permit.nonce;
-    return { payer, deadline, validAfter, nonce: permit.nonce, key, amount, max, asset: t.asset, recipient: t.recipient, permit,
+    return { payer, deadline, validAfter, nonce: permit.nonce, key, digest: bytesToHex(digest), amount, max, asset: t.asset, recipient: t.recipient, permit,
       call: { kind: "upto", proxy: pinned.proxy, permit, amount: String(amount), publicKey, signature } };
+  }
+
+  type Sent = { hash: string; digest: string; amount: string };
+
+  /**
+   * Reads the transaction that was sent for this payment. A payer can sign several payments with one nonce, so the
+   * record of another one must not count. The amount is the one charged, which a repeated metered request may differ from.
+   */
+  function sentFor(value: Local, reference: string | undefined): Sent | undefined {
+    try {
+      const sent = JSON.parse(reference ?? "null") as Partial<Sent> | null;
+      if (sent?.digest === value.digest && typeof sent.hash === "string" && typeof sent.amount === "string") return sent as Sent;
+    } catch { /* A zero charge sends no transaction. */ }
+    return undefined;
+  }
+
+  /** Lets one request report the outcome of a sent transaction, unless the nonce was freed and used again meanwhile. */
+  async function take(key: string, reference: string): Promise<string> {
+    const token = await store.resume(key, wall());
+    if (token && await store.reference(key) === reference) return token;
+    if (token) await store.markPending(key, token);
+    throw new PaymentError("duplicate_settlement");
   }
 
   async function validate(value: Local, req: PaymentRequirements, state: CasperSnapshot): Promise<void> {
@@ -228,9 +252,9 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     }
   }
 
-  function result(value: Local, hash: string, status: Awaited<ReturnType<typeof confirm>>) {
-    if (status.state === "success") return { success: true, transaction: hash, network: options.network, payer: value.payer, amount: String(value.amount) };
-    return { success: false, transaction: hash, network: options.network,
+  function result(value: Local, sent: Sent, status: Awaited<ReturnType<typeof confirm>>) {
+    if (status.state === "success") return { success: true, transaction: sent.hash, network: options.network, payer: value.payer, amount: sent.amount };
+    return { success: false, transaction: sent.hash, network: options.network,
       errorReason: status.state === "pending" ? "settlement_pending" : revertReason(status.reason, scheme) };
   }
 
@@ -279,8 +303,12 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
       return { payload: { ...payload, publicKey: signer.publicKey.toLowerCase(), signature } };
     },
     async verify(context) {
-      const value = local(context, false);
-      if (await store.reference(value.key) !== undefined) throw new PaymentError("duplicate_settlement");
+      const value = local(context, false), reference = await store.reference(value.key);
+      if (reference !== undefined) {
+        // A buyer whose payment was pending sends it again. Settling it then reports the outcome.
+        if (!sentFor(value, reference) || !await store.isPending(value.key, wall())) throw new PaymentError("duplicate_settlement");
+        return { isValid: true, payer: value.payer };
+      }
       const state = await snapshot();
       await validate(value, context.requirements, state);
       const prepared = await options.chain.prepare(value.call);
@@ -292,14 +320,12 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
       const until = Math.max(wall() + 1, value.deadline + 3600);
       const claim = await store.claim(value.key, wall(), until);
       if (!claim) {
-        const reference = await store.reference(value.key);
-        if (!reference || reference === "zero") throw new PaymentError("duplicate_settlement");
-        const resumed = await store.resume(value.key, wall());
-        if (!resumed) throw new PaymentError("duplicate_settlement");
-        const status = await confirm(hex(reference, 32));
+        const reference = await store.reference(value.key), sent = sentFor(value, reference);
+        if (!sent) throw new PaymentError("duplicate_settlement");
+        const resumed = await take(value.key, reference!), status = await confirm(hex(sent.hash, 32));
         if (status.state === "pending") await store.markPending(value.key, resumed, reference);
         if (status.state === "failed") await store.release(value.key, resumed);
-        return result(value, reference, status);
+        return result(value, sent, status);
       }
       if (scheme === "upto" && value.amount === 0n) {
         await store.markPending(value.key, claim, "zero");
@@ -316,7 +342,8 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
         await store.release(value.key, claim);
         throw error;
       }
-      await store.markPending(value.key, claim, prepared.hash);
+      const sent: Sent = { hash: prepared.hash, digest: value.digest, amount: String(value.amount) }, reference = JSON.stringify(sent);
+      await store.markPending(value.key, claim, reference);
       try { await options.chain.submit(prepared); }
       catch (error) {
         if (error instanceof PaymentError) { await store.release(value.key, claim); throw error; }
@@ -324,11 +351,10 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
       }
       const status = await confirm(prepared.hash);
       if (status.state !== "pending") {
-        const token = await store.resume(value.key, wall());
-        if (!token) throw new PaymentError("duplicate_settlement");
+        const token = await take(value.key, reference);
         if (status.state === "failed") await store.release(value.key, token);
       }
-      return result(value, prepared.hash, status);
+      return result(value, sent, status);
     },
   };
 }

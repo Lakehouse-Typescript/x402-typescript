@@ -130,7 +130,9 @@ export function keetaExact(options: KeetaOptions): Mechanism {
         return fail("sponsor");
       }
       const sponsor = available[next++ % available.length]!;
+      let started = false;
       return lock.run(sponsor.address, async () => {
+        started = true;
         try {
           if (now() > checked.expires) return fail("expired");
           if (await included(checked)) return fail("already_executed");
@@ -176,6 +178,10 @@ export function keetaExact(options: KeetaOptions): Mechanism {
         }
         try { if (await included(checked)) return success(checked); } catch { /* The node may still be indexing. */ }
         return pending(checked, claim);
+      }).catch(async (error: unknown) => {
+        // Nothing was sent while the lock was held by someone else.
+        if (!started) await store.release(claimKey, claim);
+        throw error;
       });
     },
   };

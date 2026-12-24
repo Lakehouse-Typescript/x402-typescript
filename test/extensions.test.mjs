@@ -209,3 +209,86 @@ test("request binding covers bodies and selected headers", async () => {
   assert.notEqual(await mcpRequestHash(call, mcp, mcp.server), await mcpRequestHash({ ...call, arguments: { id: 2 } }, mcp, mcp.server));
   assert.equal(await mcpRequestHash(call, mcp, mcp.server), await mcpRequestHash({ ...call, _meta: { ...call._meta, progressToken: "b" } }, mcp, mcp.server));
 });
+
+test("discovery refuses schemas that take too long to evaluate, and evaluates ordinary recursive ones", () => {
+  const draft = "https://json-schema.org/draft/2020-12/schema";
+  const info = (body) => ({ input: { type: "http", method: "POST", bodyType: "json", body } });
+  const refused = (schema, body = {}) => {
+    const started = performance.now();
+    assert.throws(() => validateDiscovery(info(body), { $schema: draft, ...schema }), { code: "invalid_bazaar_schema" });
+    assert.ok(performance.now() - started < 5000);
+  };
+  const doubling = (ref, node) => ({ $defs: Object.fromEntries(Array.from({ length: 41 }, (_, i) =>
+    ["d" + i, { ...node(i), ...(i < 40 ? { allOf: [{ $ref: ref(i + 1) }, { $ref: ref(i + 1) }] } : {}) }])), $ref: ref(0) });
+  refused(doubling((i) => "#/$defs/d" + i, () => ({})));
+  refused(doubling((i) => "#a" + i, (i) => ({ $anchor: "a" + i })));
+  refused({ $ref: "#" });
+  refused({ additionalProperties: { allOf: [{ $ref: "#" }, { $ref: "#" }] } }, JSON.parse('{"a":'.repeat(40) + "1" + "}".repeat(40)));
+  refused({ properties: Object.fromEntries(Array.from({ length: 5000 }, (_, i) => ["p" + i, { type: "string" }])) });
+  // An object of property names, used as a schema through a reference.
+  const body = (schema) => ({ properties: { input: { properties: { body: schema } } } });
+  refused({ x: { properties: { pattern: "^(a+)+$" } }, ...body({ $ref: "#/x/properties" }) }, "a".repeat(40) + "!");
+  refused({ x: { properties: { $dynamicRef: "#" } }, ...body({ $ref: "#/x/properties" }) });
+  validateDiscovery(info({ pattern: "x" }), { $schema: draft, ...body({ properties: { pattern: { type: "string" }, $dynamicRef: { type: "string" } } }) });
+  const tree = { $schema: draft, $defs: { node: { type: "object", required: ["value"], properties: { value: { type: "number" },
+    children: { type: "array", items: { $ref: "#/$defs/node" } } } } }, properties: { input: { properties: { body: { $ref: "#/$defs/node" } } } } };
+  const grow = (depth) => ({ value: depth, children: depth ? [grow(depth - 1), grow(depth - 1)] : [] });
+  validateDiscovery(info(grow(8)), tree);
+  assert.throws(() => validateDiscovery(info({ value: 1, children: [{ value: "x" }] }), tree), { code: "invalid_bazaar_schema" });
+});
+
+test("discovery keeps the other payment options of a resource when one is used again", () => {
+  const catalog = new DiscoveryCatalog(), bazaar = bazaarExtension({ input: { type: "http", method: "GET" } });
+  const pay = (accepted) => catalog.ingest({ ...payment, accepted, extensions: { bazaar } });
+  const other = { ...terms, network: "eip155:8453" };
+  for (const accepted of [terms, other, terms]) assert.equal(pay(accepted).status, "success");
+  assert.deepEqual(catalog.list().resources[0].accepts.map((item) => item.network), ["eip155:1", "eip155:8453"]);
+  assert.equal(catalog.list({ network: "eip155:8453" }).total, 1);
+});
+
+test("a payment that echoes too many builder codes is refused as a mismatch", () => {
+  const extension = builderCode("app", ["server"]), codes = (count) => ["server", ...Array.from({ length: count }, (_, i) => "c" + i)];
+  const echo = (s) => validateExtensions({ ...required, extensions: { "builder-code": extension } },
+    { ...payment, extensions: { "builder-code": { ...extension, info: { a: "app", s } } } });
+  echo(codes(9));
+  assert.throws(() => echo(codes(10)), { code: "extension_echo_mismatch" });
+});
+
+test("HTTP signatures check the digest of the message and of its request", async () => {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const digest = async (message) => ({ headers: { "content-digest": await contentDigest(message) } });
+  const send = (body) => new Request("https://example.test/a", { method: "POST", body });
+  const request = new Request(send("question"), await digest(send("question"))), response = new Response("answer", await digest(new Response("answer")));
+  const components = [{ name: "@status" }, { name: "content-digest", request: true }, { name: "content-digest" }];
+  const headers = signHttpMessage(response, { key: privateKey, keyId: "key", algorithm: "ed25519", components }, request);
+  const trust = { components, resolve: async () => ({ key: publicKey, algorithm: "ed25519" }) };
+  const check = (answer, question) => verifyHttpMessage(new Response(answer, { headers }), trust, new Request(send(question), { headers: request.headers }));
+  assert.equal(await check("answer", "question"), true);
+  assert.equal(await check("altered", "question"), false);
+  assert.equal(await check("answer", "altered"), false);
+});
+
+test("an HTTP signature nonce stays used for as long as the signature is accepted", async (t) => {
+  const start = 1_800_000_000, seen = new Map(), clock = () => Math.floor(Date.now() / 1000);
+  t.mock.timers.enable({ apis: ["Date"], now: start * 1000 });
+  const nonces = { async claim(key, until) { if ((seen.get(key) ?? 0) > clock()) return false; seen.set(key, until); return true; } };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519"), components = [{ name: "@method" }], request = new Request("https://example.test/a");
+  const signed = new Request(request, { headers: signHttpMessage(request, { key: privateKey, keyId: "key", algorithm: "ed25519", components, nonce: "n", created: start + 30 }) });
+  const trust = { components, nonces, resolve: async () => ({ key: publicKey, algorithm: "ed25519" }) };
+  assert.equal(await verifyHttpMessage(signed, trust), true);
+  for (let second = 1; second < 400; second += 1) {
+    t.mock.timers.setTime((start + second) * 1000);
+    assert.equal(await verifyHttpMessage(signed, trust), false, second + " s later");
+  }
+});
+
+test("wallet sign-in treats the signature scheme as a hint and returns a checksummed address", async () => {
+  const account = privateKeyToAccount("0x" + "01".padStart(64, "0")), url = required.resource.url;
+  for (const [offered, stated] of [[undefined, "eip191"], [undefined, "eip1271"], ["eip191", undefined]]) {
+    const store = new MemorySignInStore(), chain = { chainId: "eip155:1", type: "eip191", ...(offered ? { signatureScheme: offered } : {}) };
+    const challenge = await signInChallenge("https://example.test", url, [chain], store);
+    const { signatureScheme: _scheme, ...proof } = await signInProof(challenge, url, account.address, chain.chainId, (message) => account.signMessage({ message }));
+    const signedIn = await verifySignIn({ ...proof, address: account.address.toLowerCase(), ...(stated ? { signatureScheme: stated } : {}) }, "https://example.test", url, store);
+    assert.equal(signedIn.address, account.address);
+  }
+});

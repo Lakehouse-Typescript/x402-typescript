@@ -14,6 +14,9 @@ export function isValidRouteTemplate(value: unknown): value is string {
   } catch { return false; }
 }
 
+/** Keywords that follow references or run regular expressions out of this module's control. */
+const unsafe = ["$async", "$dynamicRef", "$recursiveRef", "pattern", "patternProperties"];
+
 function safeSchema(schema: unknown): asserts schema is JsonObject {
   let nodes = 0;
   /** Under `named`, keys are names that the schema's author chose, such as a property called `pattern`. */
@@ -23,13 +26,81 @@ function safeSchema(schema: unknown): asserts schema is JsonObject {
     if (!isObject(value)) return;
     for (const [key, child] of Object.entries(value)) {
       if (["__proto__", "constructor", "prototype"].includes(key) || (!named &&
-          (["$async", "$dynamicRef", "$recursiveRef", "pattern", "patternProperties"].includes(key) ||
+          (unsafe.includes(key) ||
           ((key === "$ref" || key === "$id") && (typeof child !== "string" || !child.startsWith("#")))))) throw new PaymentError("invalid_bazaar_schema");
       visit(child, depth + 1, !named && ["properties", "$defs", "definitions", "dependentSchemas"].includes(key));
     }
   }
   if (!isObject(schema) || schema.$schema !== draft) throw new PaymentError("invalid_bazaar_schema");
   visit(schema, 0);
+}
+
+/** Keywords whose subschemas apply to the members of a value, and those whose subschemas apply to the value itself. */
+const forMembers = new Set(["properties", "additionalProperties", "unevaluatedProperties", "propertyNames", "items", "prefixItems", "unevaluatedItems", "contains"]);
+const forValue = new Set(["allOf", "anyOf", "oneOf", "not", "if", "then", "else", "dependentSchemas", "dependencies"]);
+const byName = new Set(["properties", "dependentSchemas", "dependencies"]);
+const maxWork = 2_000_000, maxObjects = 1000;
+
+/**
+ * Refuses a schema that takes too long to evaluate. Ajv follows every path, so with references that each lead twice to the
+ * next one, every step doubles the work. This counts the subschemas along the paths into `info`, for each value in it.
+ * The time to compile a schema grows with the square of its size, so that is limited too.
+ */
+function limitWork(schema: JsonObject, info: unknown): void {
+  const refuse = (): never => { throw new PaymentError("invalid_bazaar_schema"); };
+  const members = (value: unknown): unknown[] => typeof value === "object" && value !== null ? Object.values(value) : [];
+  let size = 0, levels = 0;
+  function measure(value: unknown, level: number): void {
+    if (level > 64) return refuse();
+    size++; levels = Math.max(levels, level);
+    for (const item of members(value)) measure(item, level + 1);
+  }
+  measure(info, 0);
+  const targets = new Map<string, unknown>([["#", schema]]);
+  let objects = 0;
+  function anchors(value: unknown): void {
+    if (isObject(value) && ++objects > maxObjects) return refuse();
+    if (isObject(value)) for (const name of new Set([value.$anchor, value.$dynamicAnchor])) {
+      if (typeof name !== "string") continue;
+      if (targets.has("#" + name)) return refuse();
+      targets.set("#" + name, value);
+    }
+    members(value).forEach(anchors);
+  }
+  anchors(schema);
+  function target(ref: string): unknown {
+    if (targets.has(ref)) return targets.get(ref);
+    if (!ref.startsWith("#/")) return refuse();
+    const found = decodeURIComponent(ref.slice(2)).split("/").reduce<unknown>((value, part) => {
+      const name = part.replace(/~1/g, "/").replace(/~0/g, "~");
+      return typeof value === "object" && value !== null && Object.hasOwn(value, name) ? (value as Record<string, unknown>)[name] : refuse();
+    }, schema);
+    targets.set(ref, found);
+    return found;
+  }
+  const known = new Map<JsonObject, number[]>();
+  /** The work for one value that has `left` levels of members below it. Zero marks a schema whose work is being counted. */
+  function work(node: unknown, left: number): number {
+    if (!isObject(node) || left < 0) return 1;
+    const counted = known.get(node) ?? [];
+    known.set(node, counted);
+    if (counted[left] !== undefined) return counted[left] || refuse();
+    counted[left] = 0;
+    let total = 1;
+    for (const [key, child] of Object.entries(node)) {
+      // `safeSchema` takes these for names inside `properties`, but a reference can use that object as a schema.
+      if (unsafe.includes(key)) return refuse();
+      if (key === "$ref") total += work(target(String(child)), left);
+      else if (key === "uniqueItems" && child === true) total += size;
+      else if (key === "enum" || key === "const" || key === "required") total += JSON.stringify(child).length / 8;
+      else if (forMembers.has(key) || forValue.has(key)) {
+        for (const part of Array.isArray(child) || byName.has(key) ? members(child) : [child]) total += work(part, forMembers.has(key) ? left - 1 : left);
+      }
+      if (total * size > maxWork) return refuse();
+    }
+    return counted[left] = total;
+  }
+  work(schema, levels);
 }
 
 export interface DiscoveryInfo {
@@ -55,7 +126,8 @@ export function validateDiscovery(info: unknown, schema: unknown): DiscoveryInfo
   } else throw new PaymentError("invalid_bazaar_info");
   if (info.output !== undefined && (!isObject(info.output) || typeof info.output.type !== "string")) throw new PaymentError("invalid_bazaar_info");
   try {
-    const ajv = new Ajv2020({ strict: false, allErrors: false, validateFormats: false, addUsedSchema: false });
+    limitWork(schema, info);
+    const ajv = new Ajv2020({ strict: false, allErrors: false, validateFormats: false, addUsedSchema: false, inlineRefs: false, code: { optimize: false } });
     if (!ajv.validateSchema(schema) || !ajv.compile(schema)(info)) throw new Error();
   } catch { throw new PaymentError("invalid_bazaar_schema"); }
   return info as unknown as DiscoveryInfo;
@@ -152,7 +224,7 @@ export class DiscoveryCatalog {
       if (template) delete entry.input.pathParams;
       if (old) {
         const acceptKey = (r: PaymentRequirements) => [r.scheme, r.network, r.asset, r.payTo, r.amount].join(":");
-        if (!old.accepts.some((r) => acceptKey(r) === acceptKey(payment.accepted))) entry.accepts.push(...old.accepts);
+        entry.accepts.push(...old.accepts.filter((r) => acceptKey(r) !== acceptKey(payment.accepted)));
       }
       this.entries.set(key, entry);
       return { status: "success" };

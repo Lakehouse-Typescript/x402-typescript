@@ -5,6 +5,7 @@ import { Keypair, PublicKey, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { paymentHandler, wrapFetch } from "x402-typescript/http";
 import { TOKEN_PROGRAM_ID, associatedTokenAddress, keypairSigner } from "x402-typescript/solana";
 import {
   CHANNEL_PROGRAM, ED25519_PROGRAM, MemoryBatchChannelStore, MemoryIdentityStore, SolanaBatchResourceServer,
@@ -405,4 +406,70 @@ test("Solana server-mode proofs tolerate a slightly fast client clock", async ()
   s.chain.now = 1000;
   const verified = await s.facilitator.verify(payment, s.terms);
   assert.equal(verified.isValid, true, verified.invalidReason);
+});
+
+test("a Solana batch purchase completes when its deposit landed after the first answer", async () => {
+  const s = setup(), payment = await s.create(); let runs = 0;
+  const buy = (sent = payment) => s.server.execute(s.required, sent, () => ++runs);
+  s.chain.hidden = true;
+  assert.equal((await buy()).settlement.errorReason, "settlement_pending");
+  s.chain.hidden = false;
+  // The channel now holds this deposit once. A second voucher must not count it again.
+  const { channelConfig } = payment.payload, id = batchId(channelConfig, s.terms, network);
+  const raised = { ...payment, payload: { ...payment.payload, voucher: await signBatchVoucher(messageKeypairSigner(payer), id, 2000n) } };
+  assert.equal((await s.facilitator.verify(raised, s.terms)).isValid, false);
+  assert.equal((await s.facilitator.settle(raised, s.terms)).success, false);
+  const completed = await buy();
+  assert.equal(completed.status, "ok", completed.required?.error);
+  assert.equal((await buy()).status, "required");
+  assert.deepEqual([runs, s.chain.sent.length], [2, 1]);
+});
+
+test("a pending Solana batch deposit can be looked up for an hour", async () => {
+  const s = setup(), payment = await s.create();
+  s.chain.hidden = true;
+  assert.equal((await s.facilitator.settle(payment, s.terms)).errorReason, "settlement_pending");
+  s.chain.hidden = false; s.chain.now += 3500;
+  const settled = await s.facilitator.settle(payment, s.terms);
+  assert.equal(settled.success, true, settled.errorReason);
+  assert.equal(s.chain.sent.length, 1);
+});
+
+test("the Solana batch server refuses version 1 payments, which skip its own count", async () => {
+  const s = setup();
+  const payment = await s.create(), opened = await s.server.execute(s.required, payment, () => "ok");
+  assert.equal(opened.status, "ok", opened.required?.error);
+  const refund = await createBatchRefund(s.clientOptions, s.terms, { config: payment.payload.channelConfig, charged: "0" });
+  for (const named of [network, "solana"]) {
+    const result = await s.server.execute(s.required, { x402Version: 1, scheme: "batch-settlement", network: named, payload: refund.payload }, () => assert.fail());
+    assert.deepEqual([result.status, result.required.error], ["required", "invalid_x402_version"]);
+  }
+  assert.equal((await s.server.execute(s.required, { x402Version: 2, payload: {} }, () => assert.fail())).required.error, "invalid_payment_requirements");
+  assert.equal(s.chain.sent.length, 1);
+});
+
+test("a Solana batch client continues after a paid response got lost", async () => {
+  for (const serverMode of [false, true]) {
+    const s = setup({ serverMode }), prices = []; let runs = 0, drop = false;
+    if (serverMode) s.clientOptions.unobservedCeilings = async () => "100";
+    const handler = paymentHandler(s.server, () => s.required, () => new Response("item " + ++runs));
+    const client = new PaymentClient({ policy: () => true }).register(solanaBatch(s.clientOptions));
+    const pay = wrapFetch(client, { fetch: async (input, init) => {
+      const response = await handler(new Request(input, init));
+      if (drop && response.status === 200) { drop = false; throw new Error("connection lost"); }
+      return response;
+    } });
+    const buy = async () => { assert.equal((await pay(s.required.resource.url)).status, 200); prices.push(s.app.state.charged); };
+    await buy(); drop = true;
+    await assert.rejects(pay(s.required.resource.url), /connection lost/);
+    await buy(); await buy();
+    assert.deepEqual([runs, prices], [4, ["100", "300", "400"]], "server mode " + serverMode);
+  }
+});
+
+test("Solana channel clients accept only transaction versions 0 and 1 in an offer", async () => {
+  for (const [versions, accepted] of [[[0], true], [[0, 1], true], [[0, 2], false], [[0, "1"], false], [[0, null], false], [[1], false], [0, false]]) {
+    const created = await setup({ extra: { transactionVersions: versions } }).create().then(() => true, (error) => error.code);
+    assert.equal(created, accepted || "unsupported_transaction_version", JSON.stringify(versions));
+  }
 });

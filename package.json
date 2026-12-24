@@ -37,213 +37,388 @@
   "types": "./dist/types/core/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/types/core/index.d.ts",
-      "import": "./dist/esm/core/index.js",
-      "require": "./dist/cjs/core/index.cjs",
+      "import": {
+        "types": "./dist/types/core/index.d.ts",
+        "default": "./dist/esm/core/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/core/index.d.cts",
+        "default": "./dist/cjs/core/index.cjs"
+      },
       "default": "./dist/esm/core/index.js"
     },
     "./a2a": {
-      "types": "./dist/types/a2a/index.d.ts",
-      "import": "./dist/esm/a2a/index.js",
-      "require": "./dist/cjs/a2a/index.cjs",
+      "import": {
+        "types": "./dist/types/a2a/index.d.ts",
+        "default": "./dist/esm/a2a/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/a2a/index.d.cts",
+        "default": "./dist/cjs/a2a/index.cjs"
+      },
       "default": "./dist/esm/a2a/index.js"
     },
     "./algorand": {
-      "types": "./dist/types/algorand/index.d.ts",
-      "import": "./dist/esm/algorand/index.js",
-      "require": "./dist/cjs/algorand/index.cjs",
+      "import": {
+        "types": "./dist/types/algorand/index.d.ts",
+        "default": "./dist/esm/algorand/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/algorand/index.d.cts",
+        "default": "./dist/cjs/algorand/index.cjs"
+      },
       "default": "./dist/esm/algorand/index.js"
     },
     "./aptos": {
-      "types": "./dist/types/aptos/index.d.ts",
-      "import": "./dist/esm/aptos/index.js",
-      "require": "./dist/cjs/aptos/index.cjs",
+      "import": {
+        "types": "./dist/types/aptos/index.d.ts",
+        "default": "./dist/esm/aptos/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/aptos/index.d.cts",
+        "default": "./dist/cjs/aptos/index.cjs"
+      },
       "default": "./dist/esm/aptos/index.js"
     },
     "./atto": {
-      "types": "./dist/types/atto/index.d.ts",
-      "import": "./dist/esm/atto/index.js",
-      "require": "./dist/cjs/atto/index.cjs",
+      "import": {
+        "types": "./dist/types/atto/index.d.ts",
+        "default": "./dist/esm/atto/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/atto/index.d.cts",
+        "default": "./dist/cjs/atto/index.cjs"
+      },
       "default": "./dist/esm/atto/index.js"
     },
     "./auth-capture-evm": {
-      "types": "./dist/types/auth-capture-evm/index.d.ts",
-      "import": "./dist/esm/auth-capture-evm/index.js",
-      "require": "./dist/cjs/auth-capture-evm/index.cjs",
+      "import": {
+        "types": "./dist/types/auth-capture-evm/index.d.ts",
+        "default": "./dist/esm/auth-capture-evm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/auth-capture-evm/index.d.cts",
+        "default": "./dist/cjs/auth-capture-evm/index.cjs"
+      },
       "default": "./dist/esm/auth-capture-evm/index.js"
     },
     "./batch-evm": {
-      "types": "./dist/types/batch-evm/index.d.ts",
-      "import": "./dist/esm/batch-evm/index.js",
-      "require": "./dist/cjs/batch-evm/index.cjs",
+      "import": {
+        "types": "./dist/types/batch-evm/index.d.ts",
+        "default": "./dist/esm/batch-evm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/batch-evm/index.d.cts",
+        "default": "./dist/cjs/batch-evm/index.cjs"
+      },
       "default": "./dist/esm/batch-evm/index.js"
     },
     "./canton": {
-      "types": "./dist/types/canton/index.d.ts",
-      "import": "./dist/esm/canton/index.js",
-      "require": "./dist/cjs/canton/index.cjs",
+      "import": {
+        "types": "./dist/types/canton/index.d.ts",
+        "default": "./dist/esm/canton/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/canton/index.d.cts",
+        "default": "./dist/cjs/canton/index.cjs"
+      },
       "default": "./dist/esm/canton/index.js"
     },
     "./cardano": {
-      "types": "./dist/types/cardano/index.d.ts",
-      "import": "./dist/esm/cardano/index.js",
-      "require": "./dist/cjs/cardano/index.cjs",
+      "import": {
+        "types": "./dist/types/cardano/index.d.ts",
+        "default": "./dist/esm/cardano/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/cardano/index.d.cts",
+        "default": "./dist/cjs/cardano/index.cjs"
+      },
       "default": "./dist/esm/cardano/index.js"
     },
     "./casper": {
-      "types": "./dist/types/casper/index.d.ts",
-      "import": "./dist/esm/casper/index.js",
-      "require": "./dist/cjs/casper/index.cjs",
+      "import": {
+        "types": "./dist/types/casper/index.d.ts",
+        "default": "./dist/esm/casper/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/casper/index.d.cts",
+        "default": "./dist/cjs/casper/index.cjs"
+      },
       "default": "./dist/esm/casper/index.js"
     },
     "./clearing": {
-      "types": "./dist/types/clearing/index.d.ts",
-      "import": "./dist/esm/clearing/index.js",
-      "require": "./dist/cjs/clearing/index.cjs",
+      "import": {
+        "types": "./dist/types/clearing/index.d.ts",
+        "default": "./dist/esm/clearing/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/clearing/index.d.cts",
+        "default": "./dist/cjs/clearing/index.cjs"
+      },
       "default": "./dist/esm/clearing/index.js"
     },
     "./cloudflare": {
-      "types": "./dist/types/cloudflare/index.d.ts",
-      "import": "./dist/esm/cloudflare/index.js",
-      "require": "./dist/cjs/cloudflare/index.cjs",
+      "import": {
+        "types": "./dist/types/cloudflare/index.d.ts",
+        "default": "./dist/esm/cloudflare/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/cloudflare/index.d.cts",
+        "default": "./dist/cjs/cloudflare/index.cjs"
+      },
       "default": "./dist/esm/cloudflare/index.js"
     },
     "./concordium": {
-      "types": "./dist/types/concordium/index.d.ts",
-      "import": "./dist/esm/concordium/index.js",
-      "require": "./dist/cjs/concordium/index.cjs",
+      "import": {
+        "types": "./dist/types/concordium/index.d.ts",
+        "default": "./dist/esm/concordium/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/concordium/index.d.cts",
+        "default": "./dist/cjs/concordium/index.cjs"
+      },
       "default": "./dist/esm/concordium/index.js"
     },
     "./core": {
-      "types": "./dist/types/core/index.d.ts",
-      "import": "./dist/esm/core/index.js",
-      "require": "./dist/cjs/core/index.cjs",
+      "import": {
+        "types": "./dist/types/core/index.d.ts",
+        "default": "./dist/esm/core/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/core/index.d.cts",
+        "default": "./dist/cjs/core/index.cjs"
+      },
       "default": "./dist/esm/core/index.js"
     },
     "./evm": {
-      "types": "./dist/types/evm/index.d.ts",
-      "import": "./dist/esm/evm/index.js",
-      "require": "./dist/cjs/evm/index.cjs",
+      "import": {
+        "types": "./dist/types/evm/index.d.ts",
+        "default": "./dist/esm/evm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/evm/index.d.cts",
+        "default": "./dist/cjs/evm/index.cjs"
+      },
       "default": "./dist/esm/evm/index.js"
     },
     "./extensions": {
-      "types": "./dist/types/extensions/index.d.ts",
-      "import": "./dist/esm/extensions/index.js",
-      "require": "./dist/cjs/extensions/index.cjs",
+      "import": {
+        "types": "./dist/types/extensions/index.d.ts",
+        "default": "./dist/esm/extensions/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/extensions/index.d.cts",
+        "default": "./dist/cjs/extensions/index.cjs"
+      },
       "default": "./dist/esm/extensions/index.js"
     },
     "./hedera": {
-      "types": "./dist/types/hedera/index.d.ts",
-      "import": "./dist/esm/hedera/index.js",
-      "require": "./dist/cjs/hedera/index.cjs",
+      "import": {
+        "types": "./dist/types/hedera/index.d.ts",
+        "default": "./dist/esm/hedera/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/hedera/index.d.cts",
+        "default": "./dist/cjs/hedera/index.cjs"
+      },
       "default": "./dist/esm/hedera/index.js"
     },
     "./http": {
-      "types": "./dist/types/http/index.d.ts",
-      "import": "./dist/esm/http/index.js",
-      "require": "./dist/cjs/http/index.cjs",
+      "import": {
+        "types": "./dist/types/http/index.d.ts",
+        "default": "./dist/esm/http/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/http/index.d.cts",
+        "default": "./dist/cjs/http/index.cjs"
+      },
       "default": "./dist/esm/http/index.js"
     },
     "./keeta": {
-      "types": "./dist/types/keeta/index.d.ts",
-      "import": "./dist/esm/keeta/index.js",
-      "require": "./dist/cjs/keeta/index.cjs",
+      "import": {
+        "types": "./dist/types/keeta/index.d.ts",
+        "default": "./dist/esm/keeta/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/keeta/index.d.cts",
+        "default": "./dist/cjs/keeta/index.cjs"
+      },
       "default": "./dist/esm/keeta/index.js"
     },
     "./lnbtc": {
-      "types": "./dist/types/lnbtc/index.d.ts",
-      "import": "./dist/esm/lnbtc/index.js",
-      "require": "./dist/cjs/lnbtc/index.cjs",
+      "import": {
+        "types": "./dist/types/lnbtc/index.d.ts",
+        "default": "./dist/esm/lnbtc/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/lnbtc/index.d.cts",
+        "default": "./dist/cjs/lnbtc/index.cjs"
+      },
       "default": "./dist/esm/lnbtc/index.js"
     },
     "./mcp": {
-      "types": "./dist/types/mcp/index.d.ts",
-      "import": "./dist/esm/mcp/index.js",
-      "require": "./dist/cjs/mcp/index.cjs",
+      "import": {
+        "types": "./dist/types/mcp/index.d.ts",
+        "default": "./dist/esm/mcp/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/mcp/index.d.cts",
+        "default": "./dist/cjs/mcp/index.cjs"
+      },
       "default": "./dist/esm/mcp/index.js"
     },
     "./near": {
-      "types": "./dist/types/near/index.d.ts",
-      "import": "./dist/esm/near/index.js",
-      "require": "./dist/cjs/near/index.cjs",
+      "import": {
+        "types": "./dist/types/near/index.d.ts",
+        "default": "./dist/esm/near/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/near/index.d.cts",
+        "default": "./dist/cjs/near/index.cjs"
+      },
       "default": "./dist/esm/near/index.js"
     },
     "./near-intents": {
-      "types": "./dist/types/near-intents/index.d.ts",
-      "import": "./dist/esm/near-intents/index.js",
-      "require": "./dist/cjs/near-intents/index.cjs",
+      "import": {
+        "types": "./dist/types/near-intents/index.d.ts",
+        "default": "./dist/esm/near-intents/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/near-intents/index.d.cts",
+        "default": "./dist/cjs/near-intents/index.cjs"
+      },
       "default": "./dist/esm/near-intents/index.js"
     },
     "./solana": {
-      "types": "./dist/types/solana/index.d.ts",
-      "import": "./dist/esm/solana/index.js",
-      "require": "./dist/cjs/solana/index.cjs",
+      "import": {
+        "types": "./dist/types/solana/index.d.ts",
+        "default": "./dist/esm/solana/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/solana/index.d.cts",
+        "default": "./dist/cjs/solana/index.cjs"
+      },
       "default": "./dist/esm/solana/index.js"
     },
     "./solana-channels": {
-      "types": "./dist/types/solana-channels/index.d.ts",
-      "import": "./dist/esm/solana-channels/index.js",
-      "require": "./dist/cjs/solana-channels/index.cjs",
+      "import": {
+        "types": "./dist/types/solana-channels/index.d.ts",
+        "default": "./dist/esm/solana-channels/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/solana-channels/index.d.cts",
+        "default": "./dist/cjs/solana-channels/index.cjs"
+      },
       "default": "./dist/esm/solana-channels/index.js"
     },
     "./solana-channels/file-store": {
-      "types": "./dist/types/solana-channels/file-store.d.ts",
-      "import": "./dist/esm/solana-channels/file-store.js",
-      "require": "./dist/cjs/solana-channels/file-store.cjs",
+      "import": {
+        "types": "./dist/types/solana-channels/file-store.d.ts",
+        "default": "./dist/esm/solana-channels/file-store.js"
+      },
+      "require": {
+        "types": "./dist/cjs/solana-channels/file-store.d.cts",
+        "default": "./dist/cjs/solana-channels/file-store.cjs"
+      },
       "default": "./dist/esm/solana-channels/file-store.js"
     },
     "./starknet": {
-      "types": "./dist/types/starknet/index.d.ts",
-      "import": "./dist/esm/starknet/index.js",
-      "require": "./dist/cjs/starknet/index.cjs",
+      "import": {
+        "types": "./dist/types/starknet/index.d.ts",
+        "default": "./dist/esm/starknet/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/starknet/index.d.cts",
+        "default": "./dist/cjs/starknet/index.cjs"
+      },
       "default": "./dist/esm/starknet/index.js"
     },
     "./stellar": {
-      "types": "./dist/types/stellar/index.d.ts",
-      "import": "./dist/esm/stellar/index.js",
-      "require": "./dist/cjs/stellar/index.cjs",
+      "import": {
+        "types": "./dist/types/stellar/index.d.ts",
+        "default": "./dist/esm/stellar/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/stellar/index.d.cts",
+        "default": "./dist/cjs/stellar/index.cjs"
+      },
       "default": "./dist/esm/stellar/index.js"
     },
     "./storage": {
-      "types": "./dist/types/storage/index.d.ts",
-      "import": "./dist/esm/storage/index.js",
-      "require": "./dist/cjs/storage/index.cjs",
+      "import": {
+        "types": "./dist/types/storage/index.d.ts",
+        "default": "./dist/esm/storage/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/storage/index.d.cts",
+        "default": "./dist/cjs/storage/index.cjs"
+      },
       "default": "./dist/esm/storage/index.js"
     },
     "./sui": {
-      "types": "./dist/types/sui/index.d.ts",
-      "import": "./dist/esm/sui/index.js",
-      "require": "./dist/cjs/sui/index.cjs",
+      "import": {
+        "types": "./dist/types/sui/index.d.ts",
+        "default": "./dist/esm/sui/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/sui/index.d.cts",
+        "default": "./dist/cjs/sui/index.cjs"
+      },
       "default": "./dist/esm/sui/index.js"
     },
     "./sui/file-store": {
-      "types": "./dist/types/sui/file-store.d.ts",
-      "import": "./dist/esm/sui/file-store.js",
-      "require": "./dist/cjs/sui/file-store.cjs",
+      "import": {
+        "types": "./dist/types/sui/file-store.d.ts",
+        "default": "./dist/esm/sui/file-store.js"
+      },
+      "require": {
+        "types": "./dist/cjs/sui/file-store.d.cts",
+        "default": "./dist/cjs/sui/file-store.cjs"
+      },
       "default": "./dist/esm/sui/file-store.js"
     },
     "./ton": {
-      "types": "./dist/types/ton/index.d.ts",
-      "import": "./dist/esm/ton/index.js",
-      "require": "./dist/cjs/ton/index.cjs",
+      "import": {
+        "types": "./dist/types/ton/index.d.ts",
+        "default": "./dist/esm/ton/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/ton/index.d.cts",
+        "default": "./dist/cjs/ton/index.cjs"
+      },
       "default": "./dist/esm/ton/index.js"
     },
     "./tron": {
-      "types": "./dist/types/tron/index.d.ts",
-      "import": "./dist/esm/tron/index.js",
-      "require": "./dist/cjs/tron/index.cjs",
+      "import": {
+        "types": "./dist/types/tron/index.d.ts",
+        "default": "./dist/esm/tron/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/tron/index.d.cts",
+        "default": "./dist/cjs/tron/index.cjs"
+      },
       "default": "./dist/esm/tron/index.js"
     },
     "./xrpl": {
-      "types": "./dist/types/xrpl/index.d.ts",
-      "import": "./dist/esm/xrpl/index.js",
-      "require": "./dist/cjs/xrpl/index.cjs",
+      "import": {
+        "types": "./dist/types/xrpl/index.d.ts",
+        "default": "./dist/esm/xrpl/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/xrpl/index.d.cts",
+        "default": "./dist/cjs/xrpl/index.cjs"
+      },
       "default": "./dist/esm/xrpl/index.js"
     },
     "./xrpl/file-store": {
-      "types": "./dist/types/xrpl/file-store.d.ts",
-      "import": "./dist/esm/xrpl/file-store.js",
-      "require": "./dist/cjs/xrpl/file-store.cjs",
+      "import": {
+        "types": "./dist/types/xrpl/file-store.d.ts",
+        "default": "./dist/esm/xrpl/file-store.js"
+      },
+      "require": {
+        "types": "./dist/cjs/xrpl/file-store.d.cts",
+        "default": "./dist/cjs/xrpl/file-store.cjs"
+      },
       "default": "./dist/esm/xrpl/file-store.js"
     }
   },
@@ -276,7 +451,7 @@
     "@noble/curves": ">=2.0.0",
     "@noble/hashes": ">=2.0.0",
     "@protobuf-ts/grpc-transport": ">=2.11.1",
-    "@solana/web3.js": ">=1.98.0",
+    "@solana/web3.js": ">=1.98.0 <2.0.0",
     "@stellar/stellar-sdk": ">=17.5.0",
     "@ton/core": ">=0.62.0",
     "@ton/crypto": ">=3.3.0",

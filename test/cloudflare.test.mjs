@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 import dns from "node:dns/promises";
 import { EventEmitter } from "node:events";
 import https from "node:https";
@@ -177,4 +177,30 @@ test("Cloudflare terms may leave out the timeout", async () => {
     assert.equal((await state.facilitator.verify(payment, accepts, 2, httpRequestEvidence(signed))).isValid, true);
   }
   await assert.rejects(new PaymentClient({ policy: () => true }).create({ ...required, accepts: [{ ...untimed, network: "eip155:1" }] }), /invalid_payment_requirements/);
+});
+
+test("Cloudflare accepts payments that restate the challenge in another permitted way", async () => {
+  const { client, facilitator, signRequest } = setup(), server = new ResourceServer(facilitator).register(cloudflareBatch());
+  const flow = (payment) => { payment.accepted.extra = { ...payment.accepted.extra, paymentFlow: "authorization" }; };
+  for (const [resource, restate] of [[{ url, description: "x" }, (payment) => { payment.resource = { url }; }],
+    [{ url, serviceName: "x".repeat(40), tags: ["a", "b", "c", "d", "e", "f"] }], [{ url, description: undefined }], [{ url }, flow]]) {
+    const handler = paymentHandler(server, () => ({ ...required, resource }), () => new Response("article"));
+    const challenge = JSON.parse(Buffer.from((await handler(new Request(url))).headers.get("payment-required"), "base64"));
+    const payment = await client.create(challenge); restate?.(payment);
+    const headers = { "payment-signature": Buffer.from(JSON.stringify(payment)).toString("base64") };
+    assert.equal((await handler(await signRequest(new Request(url, { headers }), payment))).status, 200, JSON.stringify(resource));
+  }
+});
+
+test("Cloudflare directories may leave out the signature algorithm, which the key implies", async () => {
+  const keyId = cloudflareKeyId(privateKey), created = Math.floor(Date.now() / 1000);
+  const resolve = (key) => {
+    const directory = cloudflareDirectory(origin, [privateKey]);
+    const params = `("@authority";req);created=${created};expires=${created + 300};keyid="${keyId}";tag="http-message-signatures-directory"`;
+    const signature = sign(null, Buffer.from(`"@authority";req: crawler.example\n"@signature-params": ${params}`), key).toString("base64");
+    directory.headers.set("signature-input", "sig0=" + params); directory.headers.set("signature", `sig0=:${signature}:`);
+    return cloudflareDirectoryRegistry([{ origin, billingIdentifier: "billing-1" }], async () => directory).resolve(origin, keyId);
+  };
+  assert.ok(await resolve(privateKey));
+  assert.equal(await resolve(other).catch(() => undefined), undefined);
 });

@@ -162,17 +162,22 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
     return { tx, t, payer, key, expiry, commitment: commitment(tx) };
   }
 
+  async function authenticate({ tx }: ReturnType<typeof inspect>, block: Awaited<ReturnType<typeof snapshot>>): Promise<AccountInfo> {
+    const info = await options.client.getAccountInfo(tx.header.sender, block);
+    if (!AccountAddress.isAlias(info.accountAddress, tx.header.sender) ||
+        !await Transaction.verifySignature(tx, tx.signatures.sender, info)) return fail("signature");
+    return info;
+  }
+
   async function preflight(checked: ReturnType<typeof inspect>, req: PaymentRequirements) {
     const { tx, t, expiry } = checked, h = tx.header;
     const current = BigInt(now());
     if (expiry <= current || expiry > current + BigInt(req.maxTimeoutSeconds)) return fail("expiry");
     const block = await snapshot();
     const [sender, nonce] = await Promise.all([
-      options.client.getAccountInfo(h.sender, block), options.client.getNextAccountNonce(h.sender),
+      authenticate(checked, block), options.client.getNextAccountNonce(h.sender),
     ]);
     if (!nonce.allFinal || nonce.nonce.value !== h.nonce.value || sender.accountNonce.value !== h.nonce.value) return fail("nonce");
-    if (!AccountAddress.isAlias(sender.accountAddress, h.sender) ||
-        !await Transaction.verifySignature(tx, tx.signatures.sender, sender)) return fail("signature");
     if (t.asset === "CCD") {
       if (sender.accountAvailableBalance.microCcdAmount < t.amount) return fail("balance");
     } else {
@@ -295,6 +300,8 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
         if (!await store.isPending(checked.key, now())) throw new PaymentError("duplicate_settlement");
         return confirm(previous, checked);
       }
+      // Anyone can name an account and its nonce, so only a payment signed by that account may claim them.
+      await authenticate(checked, await snapshot());
       const dead = existing === undefined ? undefined : await store.resume(checked.key, now());
       if (dead && await store.reference(checked.key) !== existing) {
         await store.markPending(checked.key, dead);

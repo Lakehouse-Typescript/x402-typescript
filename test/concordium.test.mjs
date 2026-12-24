@@ -218,3 +218,11 @@ test("Concordium lets only one of two concurrent payments take over a dead nonce
   state.status = "finalized";
   assert.equal((await facilitator.settle(second, terms)).success, true);
 });
+
+test("Concordium lets only the account itself claim its nonce", async () => {
+  const { payer, facilitator, state } = setup(), payment = await payer.create(challenge(terms));
+  const forged = structuredClone(payment);
+  forged.payload.signedTransaction.signatures.sender[0][0] = "00".repeat(64);
+  const [refused, settled] = await Promise.all([facilitator.settle(forged, terms), facilitator.settle(payment, terms)]);
+  assert.deepEqual([refused.errorReason, settled.success, state.submissions], ["invalid_exact_concordium_signature", true, 1]);
+});

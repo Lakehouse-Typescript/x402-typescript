@@ -105,6 +105,7 @@ export class ResourceServer {
       const dynamic = mechanism.dynamicExtra ?? [];
       const accepted = dynamic.length ? withDynamicRequirements(match, payment.accepted, dynamic)
         : match.scheme === "batch-settlement" || isNearIntents(match) ? payment.accepted : match;
+      mechanism.validateClientPayload?.(payment.payload);
       mechanism.validatePaymentBinding?.(payment, accepted);
       boundPayment(payment, match.scheme === "batch-settlement" ? accepted : match, isNearIntents(match), dynamic);
       return { ...payment, resource: required.resource, accepted };
@@ -114,6 +115,7 @@ export class ResourceServer {
     // A version 1 payment names only its scheme and network. The mechanism checks that it pays the first match.
     const match = required.accepts.find((item) => item.scheme === payment.scheme && item.network === network);
     if (!match) throw new PaymentError("invalid_payment_requirements");
+    this.registry.resolve(match).mechanism.validateClientPayload?.(payment.payload);
     const bound: PaymentPayload = { x402Version: 2, resource: required.resource, accepted: match, payload: payment.payload };
     for (const validate of this.extensionValidators) validate(required, bound);
     return bound;

@@ -185,12 +185,40 @@ export class HederaSdkTransport implements HederaTransport {
     await tx.execute(this.client);
   }
   async record(id: string): Promise<HederaRecord | undefined> {
+    const [, account, seconds, nanos] = /^(\d+\.\d+\.\d+)@(\d+)\.(\d{9})$/.exec(id) ?? [];
+    const archived = this.options.mirrorUrl && account ? "api/v1/transactions/" + [account, seconds, nanos].join("-") : undefined;
+    if (!archived || Date.now() / 1000 - Number(seconds) < nodeRecordSeconds) {
+      try {
+        const r = await new TransactionRecordQuery().setTransactionId(id).setIncludeChildren(true)
+          .setValidateReceiptStatus(false).execute(this.client);
+        return records(r);
+      } catch { /* The mirror node may know the transaction. */ }
+    }
+    if (!archived) return undefined;
     try {
-      const r = await new TransactionRecordQuery().setTransactionId(id).setIncludeChildren(true)
-        .setValidateReceiptStatus(false).execute(this.client);
-      return records(r);
+      const { ok, data } = await this.mirror(archived);
+      return ok ? mirrorRecord(id, data) : undefined;
     } catch { return undefined; }
   }
+}
+/** Consensus nodes forget a transaction after three minutes. */
+const nodeRecordSeconds = 180;
+/** Reads a signed transfer. The logs of a contract call are listed elsewhere, so those records are left out. */
+function mirrorRecord(id: string, data: unknown): HederaRecord | undefined {
+  const list = (value: unknown): Record<string, unknown>[] =>
+    Array.isArray(value) && value.every(isObject) ? value : fail("settlement_check_failed");
+  const whole = (value: unknown): string => Number.isSafeInteger(value) ? String(value) : fail("settlement_check_failed");
+  const all = list(isObject(data) ? data.transactions : undefined).filter((t) => t.scheduled !== true && t.result !== "DUPLICATE_TRANSACTION");
+  const roots = all.filter((t) => t.nonce === 0), root = roots[0];
+  if (!root || roots.length !== 1 || root.name !== "CRYPTOTRANSFER") return undefined;
+  const changes: HederaChange[] = [], rewards: { account: string; amount: string }[] = [];
+  for (const t of all) {
+    for (const x of list(t.transfers)) changes.push({ asset: hbar, account: entity(x.account), amount: whole(x.amount) });
+    for (const x of list(t.token_transfers)) changes.push({ asset: entity(x.token_id), account: entity(x.account), amount: whole(x.amount) });
+    for (const x of list(t.staking_reward_transfers ?? [])) rewards.push({ account: entity(x.account), amount: whole(x.amount) });
+  }
+  return { id, success: root.result === "SUCCESS", fee: whole(root.charged_tx_fee), changes, rewards,
+    nfts: all.some((t) => list(t.nft_transfers ?? []).length > 0), logs: [] };
 }
 export function hederaTokenAddress(id: string): string { return evm(TokenId.fromString(entity(id)).toEvmAddress()); }
 export function hederaContractAddress(id: string): string {

@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { privateKeyToAccount } from "viem/accounts";
-import { createPublicClient, createWalletClient, custom, encodeFunctionData, fallback, http, keccak256, maxUint256, parseAbi, parseTransaction, toHex, verifyTypedData } from "viem";
+import { createPublicClient, createWalletClient, custom, encodeAbiParameters, encodeEventTopics, encodeFunctionData, fallback, http, keccak256, maxUint256, parseAbi, parseTransaction, toHex, verifyTypedData } from "viem";
 import { mainnet } from "viem/chains";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator, randomHex } from "x402-typescript/core";
-import { evmMechanism, permit2, viemSigner, viemTransport } from "x402-typescript/evm";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer, proofBinding, randomHex } from "x402-typescript/core";
+import { evmMechanism, evmProofNetwork, permit2, viemSigner, viemTransport } from "x402-typescript/evm";
 
 const account = privateKeyToAccount("0x" + "11".repeat(32));
 const receiver = privateKeyToAccount("0x" + "22".repeat(32));
@@ -341,5 +341,46 @@ test("an expired payment is accepted again only when it is on the chain", async 
     mined = true;
     assert.equal((await facilitator.verify(payment, req)).isValid, true);
     assert.equal((await facilitator.settle(payment, req)).success, true);
+  }
+});
+
+test("a transaction proof waits for the depth that its own settings ask for", async () => {
+  const transactionId = "0x" + "ab".repeat(32), payer = account.address, mined = 100n, abi = parseAbi(["event Transfer(address indexed from,address indexed to,uint256 value)"]);
+  const req = terms({ assetTransferMethod: "transaction-proof", paymentFlow: "upfront" });
+  const signature = await account.signMessage({ message: { raw: proofBinding(req, evmProofNetwork({ network }), { transactionId, payer }) } });
+  const settle = (depth, asked, fallbackDepth) => {
+    const publicClient = { getChainId: async () => 1, getTransaction: async () => ({ hash: transactionId, blockNumber: mined, from: payer, to: token, value: 0n }),
+      getTransactionReceipt: async () => ({ status: "success", blockNumber: mined, logs: [{ address: token, data: encodeAbiParameters([{ type: "uint256" }], [100n]),
+        topics: encodeEventTopics({ abi, eventName: "Transfer", args: { from: payer, to: receiver.address } }) }] }),
+      getBlock: async () => ({ timestamp: BigInt(Math.floor(Date.now() / 1000)) }), getBlockNumber: async () => mined + BigInt(depth), verifyMessage: async () => true };
+    return new PaymentFacilitator().register(evmMechanism({ network, transport: viemTransport({ publicClient, ...(fallbackDepth ? { confirmations: fallbackDepth } : {}) }),
+      proof: { maxTimeoutSeconds: 60, store: { claim: async () => true }, ...(asked ? { confirmations: asked } : {}) } }), [network])
+      .settle({ x402Version: 2, accepted: req, payload: { transactionId, payer, signature } }, req);
+  };
+  for (const [depth, asked, fallbackDepth, final] of [[12, 64, undefined, false], [64, 64, undefined, true], [1, 64, 1, false], [5, 1, undefined, true],
+    [11, undefined, undefined, false], [12, undefined, undefined, true], [3, undefined, 3, true]]) {
+    const result = await settle(depth, asked, fallbackDepth);
+    assert.deepEqual([result.success, result.errorReason], final ? [true, undefined] : [false, "settlement_pending"], JSON.stringify([depth, asked, fallbackDepth]));
+  }
+});
+
+test("a Safe's approved hash is passed on as a contract signature", async () => {
+  const rpc = transport({ verifyTyped: async () => true, code: async () => "0x01" }), payment = await pay(base);
+  const signature = "0x" + account.address.slice(2).toLowerCase().padStart(64, "0") + "00".repeat(32) + "01";
+  const result = await facilitatorFor({ transport: rpc }).settle({ ...payment, payload: { ...payment.payload, signature } }, base);
+  assert.equal(result.success, true, result.errorReason);
+  assert.deepEqual([rpc.calls[0].args.length, rpc.calls[0].args[6]], [7, signature]);
+});
+
+test("a metered request that cost nothing completes after the authorization expired", async () => {
+  for (const method of ["eip3009", "permit2"]) {
+    let time = now;
+    const req = terms({ assetTransferMethod: method, facilitatorAddress: operator.address }, "upto"), rpc = transport();
+    const mechanism = evmMechanism({ network, scheme: "upto", transport: rpc, now: () => time });
+    const server = new ResourceServer(new PaymentFacilitator().register(mechanism, [network])).register(mechanism);
+    const buy = async (cost) => { time = now; return server.execute(required(req), await pay(req, {}, required(req)), () => { time += 61; return "ok"; }, { amount: () => cost }); };
+    assert.equal((await buy("0")).status, "ok", method);
+    assert.equal((await buy("1")).status, "required", method);
+    assert.equal(rpc.calls.length, 0);
   }
 });

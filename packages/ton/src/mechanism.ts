@@ -232,8 +232,10 @@ export function tonExact(options: TonOptions): Mechanism {
     async verify(context) {
       const c = checked(context);
       const existing = await store.reference(c.key);
-      if (existing !== undefined && !await lapsed(c, existing)) throw new PaymentError("duplicate_settlement");
-      await preflight(c, false);
+      if (existing !== undefined && !await lapsed(c, existing)) {
+        if (!await store.isPending(c.key, clock())) throw new PaymentError("duplicate_settlement");
+        await validateReference(c, existing);
+      } else await preflight(c, false);
       return { isValid: true, payer: raw(c.signed.payer) };
     },
     async settle(context) {
@@ -254,18 +256,19 @@ export function tonExact(options: TonOptions): Mechanism {
         if (!claim) throw new PaymentError("duplicate_settlement");
         const relayLock = await store.claim(relayKey, time, relayExpiry(c, time) + 60);
         if (!relayLock) { await store.release(c.key, claim); return fail("facilitator_unavailable"); }
-        let ref: string | undefined;
+        let recorded = false;
         try {
           const { submission, path } = await preflight(c, true);
-          ref = JSON.stringify({ submission, path: [path.relay, path.payer, path.source, path.destination].map(raw) });
+          const ref = JSON.stringify({ submission, path: [path.relay, path.payer, path.source, path.destination].map(raw) });
           await store.markPending(relayKey, relayLock, ref);
           await store.markPending(c.key, claim, ref);
+          recorded = true;
           const token = await store.resume(c.key, time);
           if (!token) throw new PaymentError("duplicate_settlement");
           try { await rpc().broadcast(submission); } catch { /* The node may have accepted the message. */ }
           return await observe(c, ref, token);
         } catch (error) {
-          if (!ref) { await store.release(c.key, claim); await store.release(relayKey, relayLock); }
+          if (!recorded) { await store.release(c.key, claim); await store.release(relayKey, relayLock); }
           throw error;
         }
       } finally { await store.release(activeKey, active); }

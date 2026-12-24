@@ -7,7 +7,7 @@ import {
 import type { Account, AccountAuthenticator } from "@aptos-labs/ts-sdk";
 import { MemorySettlementStore, PaymentError } from "@x402-typescript/core";
 import type { Mechanism, Network, SettlementStore, VerifyContext } from "@x402-typescript/core";
-import { address, decode, encode, fail, paymentKey, primaryStore, readAddress, readSigned, readU64, senderAuth, terms, transactionHash } from "./codec.js";
+import { address, decode, encode, fail, nodeAddress, paymentKey, primaryStore, readAddress, readSigned, readU64, senderAuth, terms, transactionHash } from "./codec.js";
 import type { AptosAccountState, AptosEvent, AptosExecution, AptosTransport } from "./transport.js";
 
 export interface AptosSigner {
@@ -87,7 +87,7 @@ function deposit(events: AptosEvent[], target: string, expected: bigint): boolea
     if (parts.length !== 3 || parts[1] !== fungible || parts[2] !== "Deposit") continue;
     try { if (AccountAddress.from(parts[0]!).toStringLong() !== one) continue; } catch { continue; }
     if (typeof event.data.store !== "string" || typeof event.data.amount !== "string") return false;
-    if (address(event.data.store) !== target) continue;
+    if (nodeAddress(event.data.store) !== target) continue;
     if (!/^(0|[1-9][0-9]{0,19})$/.test(event.data.amount)) return false;
     total += BigInt(event.data.amount);
   }
@@ -162,10 +162,11 @@ export function aptosExact(options: AptosOptions): Mechanism {
       if (from !== t.asset || to !== t.recipient) return fail("transfer");
       recipientStore = primaryStore(t.recipient, t.asset);
     } else {
+      // Whoever created another store of the recipient may have kept the right to take it back.
+      recipientStore = primaryStore(t.recipient, t.asset);
       const [source, destination] = await Promise.all([options.transport.store(from), options.transport.store(to)]);
-      if (source.owner !== sender || destination.owner !== t.recipient || source.asset !== t.asset ||
+      if (to !== recipientStore || source.owner !== sender || destination.owner !== t.recipient || source.asset !== t.asset ||
           destination.asset !== t.asset || from === to) return fail("transfer");
-      recipientStore = to;
     }
     const auth = senderAuth(signed, t.feePayer);
     const now = await ledger(req.maxTimeoutSeconds);

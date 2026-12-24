@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 import { generateAccount, decodeSignedTransaction, encodeMsgpack, encodeUnsignedTransaction,
   makeAssetTransferTxnWithSuggestedParamsFromObject, makePaymentTxnWithSuggestedParamsFromObject, assignGroupID, SignedTransaction } from "algosdk";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
 import { algorandExact, algorandSecretKeySigner } from "x402-typescript/algorand";
 
 const payer = generateAccount(), recipient = generateAccount(), sponsor = generateAccount();
@@ -154,4 +154,14 @@ test("Algorand refuses payment splits", async () => {
   const payment = await buyer.create(challenge(base));
   assert.equal((await facilitator.verify({ ...payment, accepted: terms }, terms)).isValid, false);
   await assert.rejects(buyer.create(challenge(terms)));
+});
+
+test("Algorand completes a pending purchase when the buyer sends the payment again", async () => {
+  const { buyer, facilitator, state, transport } = setup(), payment = await buyer.create(challenge(base));
+  const server = new ResourceServer(facilitator).register(algorandExact({ network, genesisHash, transport }));
+  const buy = () => server.execute(challenge(base), payment, () => "goods");
+  state.status = "pending";
+  assert.equal((await buy()).settlement.errorReason, "settlement_pending");
+  state.status = "confirmed"; state.round = 1000n;
+  assert.deepEqual([(await buy()).value, (await buy()).status, state.submits], ["goods", "required", 1]);
 });

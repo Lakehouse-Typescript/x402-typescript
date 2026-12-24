@@ -62,7 +62,8 @@ export interface EvmTransport {
   logs?(hash: Hex): Promise<readonly EvmLog[]>;
   approvalQuote?(address: Address): Promise<ApprovalQuote>;
   approvalRelay?: AtomicApprovalRelay;
-  proofTransaction?(id: Hex, requirements: PaymentRequirements): Promise<ProofTransaction | undefined>;
+  /** `confirmations` is the depth at which the transaction counts as final. */
+  proofTransaction?(id: Hex, requirements: PaymentRequirements, confirmations?: number): Promise<ProofTransaction | undefined>;
   transfer?(requirements: PaymentRequirements): Promise<{ transactionId: string; payer: string }>;
 }
 
@@ -267,7 +268,7 @@ export function viemTransport(options: ViemTransportOptions): EvmTransport {
         : await send({ address: requirements.asset as Address, abi: transferCall, functionName: "transfer", args: [to, value] });
       return { transactionId, payer: sender };
     },
-    async proofTransaction(id) {
+    async proofTransaction(id, _requirements, depth = options.confirmations ?? 12) {
       try {
         const tx = await publicClient.getTransaction({ hash: id });
         if (tx.blockNumber === null) return { state: "pending", blockTime: 0, transfers: [], submittedBy: tx.from };
@@ -289,7 +290,7 @@ export function viemTransport(options: ViemTransportOptions): EvmTransport {
           }
         }
         return {
-          state: receipt.status === "reverted" ? "failed" : head - receipt.blockNumber >= BigInt(options.confirmations ?? 12) ? "final" : "pending",
+          state: receipt.status === "reverted" ? "failed" : head - receipt.blockNumber >= BigInt(depth) ? "final" : "pending",
           blockTime: Number(block.timestamp), transfers, submittedBy: tx.from,
         };
       } catch (error) {

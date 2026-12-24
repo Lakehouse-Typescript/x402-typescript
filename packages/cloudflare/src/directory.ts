@@ -134,7 +134,7 @@ export function cloudflareDirectoryRegistry(
     for (const { label } of readHttpSignatures(response.headers)) {
       try {
         if (await verifyHttpMessage(proof, { label, components: [{ name: "@authority", request: true }],
-          tag: "http-message-signatures-directory", maxAgeSeconds: 86400,
+          tag: "http-message-signatures-directory", maxAgeSeconds: 86400, allowImplicitAlgorithm: true,
           async resolve(id) { return id === keyId ? { key: key!, algorithm: "ed25519" } : undefined; },
         }, request)) return { billingIdentifier, key };
       } catch { /* Try the next signature. */ }

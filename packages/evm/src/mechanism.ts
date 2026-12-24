@@ -69,6 +69,8 @@ export interface EvmOptions {
 }
 
 function fail(code: string): never { throw new PaymentError(code); }
+/** Contract wallets also use this length for other proofs, such as a Safe's approved hash, whose `s` is zero. */
+function ecdsa(signature: Hex) { try { return parseSignature(signature); } catch { return undefined; } }
 function same(a: string, b: string): boolean { return a.toLowerCase() === b.toLowerCase(); }
 
 export function evmProofNetwork(options: Pick<EvmOptions, "network" | "signer" | "transport" | "proof">): ProofNetwork {
@@ -94,7 +96,7 @@ export function evmProofNetwork(options: Pick<EvmOptions, "network" | "signer" |
       const transport = rpc();
       if (await transport.chainId() !== id) return fail("invalid_network");
       if (!transport.proofTransaction) return fail("payment_rpc_unavailable");
-      return transport.proofTransaction(hex(tx, 32), req);
+      return transport.proofTransaction(hex(tx, 32), req, options.proof?.confirmations);
     },
     isOwnSubmission(tx) {
       const addresses = [...(options.proof?.submissionAddresses ?? []), ...(options.transport?.sender ? [options.transport.sender] : [])];
@@ -244,8 +246,8 @@ export function evmMechanism(options: EvmOptions): Mechanism {
         } };
       }
       const common = [auth.from, auth.to, uint(auth.value), uint(auth.validAfter), uint(auth.validBefore), auth.nonce];
-      if (signature.length === 132 && ["00", "01", "1b", "1c"].includes(signature.slice(-2).toLowerCase())) {
-        const parsed = parseSignature(signature);
+      const parsed = signature.length === 132 && ["00", "01", "1b", "1c"].includes(signature.slice(-2).toLowerCase()) ? ecdsa(signature) : undefined;
+      if (parsed) {
         const v = Number(parsed.yParity) + 27;
         return { payer: auth.from, amount, call: { address: address(req.asset), abi: tokenAbi, functionName: "transferWithAuthorization", args: [...common, v, parsed.r, parsed.s] } };
       }
@@ -263,6 +265,7 @@ export function evmMechanism(options: EvmOptions): Mechanism {
       }
       if (!upto && permit.witness.facilitator !== undefined) return fail("invalid_evm_payload");
       if (!await rpc.verifyTyped(permit.from, permitData(req, permit, upto), signature)) return fail("invalid_exact_evm_payload_signature");
+      if (upto && amount === "0") return { payer: permit.from, amount };
       const time = BigInt(now());
       if (uint(permit.witness.validAfter) > time || uint(permit.deadline) < time) return fail("invalid_transaction_state");
       const [balance, allowance] = await Promise.all([
@@ -270,7 +273,6 @@ export function evmMechanism(options: EvmOptions): Mechanism {
         rpc.read({ address: address(req.asset), abi: tokenAbi, functionName: "allowance", args: [permit.from, permit2] }),
       ]);
       if (BigInt(balance as bigint) < uint(signedAmount)) return fail("insufficient_funds");
-      if (upto && amount === "0") return { payer: permit.from, amount };
       const tuple = { permitted: { token: permit.permitted.token, amount: uint(permit.permitted.amount) }, nonce: permitNonce(permit.nonce), deadline: uint(permit.deadline) };
       const witness = { ...permit.witness, validAfter: uint(permit.witness.validAfter) };
       const args = upto ? [tuple, uint(amount), permit.from, witness, signature] : [tuple, permit.from, witness, signature];

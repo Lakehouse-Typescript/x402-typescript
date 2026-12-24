@@ -1,5 +1,5 @@
 import { PaymentError } from "@x402-typescript/core";
-import { address, fail } from "./codec.js";
+import { address, fail, nodeAddress } from "./codec.js";
 
 export interface AptosLedger {
   chainId: number;
@@ -92,7 +92,7 @@ export class AptosRestTransport implements AptosTransport {
 
   async account(value: string): Promise<AptosAccountState> {
     const data = object(await this.request("/accounts/" + address(value)));
-    return { sequence: integer(data.sequence_number), authenticationKey: address(data.authentication_key) };
+    return { sequence: integer(data.sequence_number), authenticationKey: nodeAddress(data.authentication_key) };
   }
 
   async balance(owner: string, asset: string): Promise<bigint> {
@@ -115,7 +115,7 @@ export class AptosRestTransport implements AptosTransport {
     ]);
     const owner = object(object(core).data).owner;
     const metadata = object(object(store).data).metadata;
-    return { owner: address(owner), asset: address(object(metadata).inner) };
+    return { owner: nodeAddress(owner), asset: nodeAddress(object(metadata).inner) };
   }
 
   async simulate(transaction: Uint8Array): Promise<{ success: boolean; events: AptosEvent[] }> {

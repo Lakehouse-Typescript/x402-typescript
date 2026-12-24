@@ -194,3 +194,14 @@ test("NEAR Intents reports invalid quote requests and missing quotes", async () 
   state.down = true;
   assert.equal(await reason(), "invalid_exact_near_intents_quote_unavailable");
 });
+
+test("NEAR Intents accepts a successful swap whose delivered amount is not reported", async () => {
+  for (const [amountOut, success] of [[null, true], [undefined, true], ["100", true], ["99", false], ["", false]]) {
+    const { state, client, facilitator } = setup(), { result: { extra } } = await quote(client, facilitator);
+    const quoted = { ...terms, payTo: extra.depositAddress, amount: extra.amountIn,
+      extra: { ...terms.extra, operationToken: extra.operationToken, refundDeadline: extra.refundDeadline } };
+    const payment = await client.create({ ...challenge, accepts: [quoted] });
+    state.amountOut = amountOut;
+    assert.equal((await facilitator.settle(payment, terms)).success, success, String(amountOut));
+  }
+});

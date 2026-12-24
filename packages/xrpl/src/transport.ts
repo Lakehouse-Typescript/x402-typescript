@@ -96,6 +96,15 @@ function scaled(value: string): { n: bigint; scale: number } {
   return { n: BigInt(whole + fraction), scale: fraction.length };
 }
 
+/** Nodes write very large and very small balances and limits in scientific notation. */
+function plain(value: string): string {
+  const match = /^(-?)([0-9]+)(?:\.([0-9]+))?e([+-]?[0-9]{1,3})$/i.exec(value);
+  if (!match) return value;
+  const [, sign = "", whole = "", fraction = "", exponent] = match, point = whole.length + Number(exponent);
+  const digits = ("0".repeat(Math.max(0, 1 - point)) + whole + fraction).padEnd(point, "0"), split = Math.max(1, point);
+  return sign + digits.slice(0, split).replace(/^0+(?=[0-9])/, "") + ("." + digits.slice(split)).replace(/\.?0*$/, "");
+}
+
 function rateAmount(value: string, rate: number): string {
   const { n, scale } = scaled(value);
   const digits = (n * BigInt(rate)).toString().padStart(scale + 10, "0");
@@ -159,7 +168,8 @@ export function xrplClientTransport(client: Client, options: XrplClientOptions):
   async function line(address: string, issuer: string, code: string) {
     const response = await client.request({ command: "account_lines", account: address, peer: issuer, ledger_index: "validated" });
     if (!Number.isSafeInteger(response.result.ledger_index) || response.result.marker) return fail("trustline");
-    return response.result.lines.find((item) => item.account === issuer && currency(item.currency) === code);
+    const found = response.result.lines.find((item) => item.account === issuer && currency(item.currency) === code);
+    return found && { ...found, balance: plain(found.balance), limit: plain(found.limit) };
   }
 
   async function simulate(blob: string): Promise<"success" | "failed" | "unavailable"> {

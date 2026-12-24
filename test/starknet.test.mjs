@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ec, hash, transaction } from "starknet";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
 import {
   StarknetAccountExecutor, StarknetRpc, StarknetRpcError, chains, messageHash, parseOutside, starknetExact,
   starknetKeySigner, transferEvent, typed,
@@ -194,4 +194,33 @@ test("Starknet separates unreadable simulations from failed ones and ignores rev
   assert.equal((await facilitator.verify(early, terms)).invalidReason, "invalid_payload");
   const split = { ...terms, extra: { ...terms.extra, splits: [{ recipient: payer, amount: "1" }] } };
   assert.equal((await facilitator.verify({ ...payment, accepted: split }, split)).invalidReason, "unsupported_payment_splits");
+});
+
+test("Starknet completes a purchase whose payment landed after the first answer", async () => {
+  const { state, client, facilitator } = setup(), server = new ResourceServer(facilitator).register(starknetExact({ network }));
+  const payment = await client.create(challenge); let runs = 0;
+  const buy = () => server.execute(challenge, payment, () => ++runs);
+  state.receipt = false;
+  assert.equal((await buy()).settlement.errorReason, "settlement_pending");
+  state.receipt = true; state.nonce = false;
+  assert.equal((await buy()).status, "ok");
+  assert.equal((await buy()).required.error, "duplicate_settlement");
+  assert.deepEqual([runs, state.sends], [2, 1]);
+});
+
+test("Starknet reports a sent payment only to the payload that was sent", async () => {
+  const { state, client, facilitator } = setup(), payment = await client.create(challenge);
+  state.receipt = false;
+  assert.equal((await facilitator.settle(payment, terms)).errorReason, "settlement_pending");
+  state.receipt = true; state.nonce = false;
+  const forged = structuredClone(payment), other = { ...terms, payTo: "0x666", amount: "1" };
+  forged.payload.outsideExecution.signature = ["0x1", "0x2"];
+  const { Nonce } = payment.payload.outsideExecution.typedData.message, changed = structuredClone(forged);
+  changed.accepted = other;
+  changed.payload.outsideExecution.typedData = typed(chain, executor, BigInt(Nonce), 1n, BigInt(now + 120), asset, other.payTo, 1n);
+  for (const [attempt, req] of [[forged, terms], [changed, other]]) {
+    assert.equal((await facilitator.verify(attempt, req)).invalidReason, "duplicate_settlement");
+    assert.equal((await facilitator.settle(attempt, req)).errorReason, "duplicate_settlement");
+  }
+  assert.equal((await facilitator.settle(payment, terms)).success, true);
 });

@@ -1,7 +1,7 @@
 import { type Connection, type PublicKey, TransactionInstruction, VersionedTransaction, type VersionedTransactionResponse } from "@solana/web3.js";
 import { associatedTokenAddress, solanaSettlementStore, TOKEN_2022_PROGRAM_ID, type SolanaSigner } from "@x402-typescript/solana";
 import {
-  boundPayment, isObject, PaymentError, randomHex, sha256,
+  boundPayment, canonical, isObject, PaymentError, randomHex, sha256,
   type CreateContext, type Mechanism, type Network, type PaymentPayload, type PaymentRequirements,
   type ProofStore, type SettleContext, type Settlement, type SettlementStore, type VerifyContext,
 } from "@x402-typescript/core";
@@ -43,6 +43,7 @@ export interface SolanaBatchOptions {
   clientChannel?: (requirements: PaymentRequirements) => Promise<BatchClientChannel | undefined>;
   onVoucher?: (config: BatchChannelConfig, voucher: BatchVoucher) => Promise<void>;
   trustedOperators?: readonly string[];
+  /** With a server that signs the vouchers: the sum of the amounts of earlier requests on this channel that got no answer. */
   unobservedCeilings?: (requirements: PaymentRequirements) => Promise<string>;
   maxDeposit?: string;
   treasury?: PublicKey;
@@ -230,7 +231,7 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     const req = context.requirements, t = batchTerms(req, network);
     if (!options.wallet || !options.payerSigner) return batchError("wallet_unavailable");
     const versions = req.extra?.transactionVersions === undefined ? [0] : req.extra.transactionVersions;
-    if (!Array.isArray(versions) || !versions.includes(0)) throw new PaymentError("unsupported_transaction_version");
+    if (!Array.isArray(versions) || !versions.every((version) => version === 0 || version === 1) || !versions.includes(0)) throw new PaymentError("unsupported_transaction_version");
     if (t.operator && !options.trustedOperators?.includes(t.operator.toBase58())) return batchError("operator_untrusted");
     await checkNetwork(options); await checkMint(connection, publicKey(req.asset), t.tokenProgram);
     const previous = await options.clientChannel?.(req);
@@ -279,7 +280,7 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
   async function verify(context: VerifyContext) {
     const data = await inspect(context, false);
     admit(data, agreed(context));
-    if (data.type === "deposit") await setupTransaction(context, data);
+    if (data.type === "deposit" && !await depositSent(context, data)) await setupTransaction(context, data);
     if (data.type === "refund") {
       if (context.payment.payload.transaction !== undefined) await simulate(await refundTransaction(context, data));
       else if (treasury) await batchCheck("settlement_simulation", () => checkPayoutAccounts(connection, data.binding, treasury));
@@ -318,9 +319,22 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     const t = batchTerms(context.requirements, network);
     verifySignature(receiver, await closeMessage(network, t.feePayer, id, amount, Number(value.validBefore)), value.signature);
   }
+  const recordKey = (key: string) => "batch:" + network + ":" + key;
+  const depositKey = async (data: BatchInput) => "deposit:" + await messageHash(data.transaction, "setup_transaction");
+  /** Names the voucher too: once the deposit has landed, the channel's balance includes it, so it must not back a higher one. */
+  async function depositDetail(context: VerifyContext, data: BatchInput): Promise<string> {
+    const { voucher, authorization } = context.payment.payload;
+    return [data.id.toBase58(), data.deposit, await sha256(new TextEncoder().encode(canonical(voucher ?? authorization ?? null)))].join(":");
+  }
+  /** Whether this deposit was submitted and still waits for its outcome. By now the chain may refuse the same transaction. */
+  async function depositSent(context: VerifyContext, data: BatchInput): Promise<boolean> {
+    // `setupTransaction` names what is wrong with a transaction that has no key.
+    const key = store && await depositKey(data).then(recordKey, () => undefined);
+    return !!key && await store.isPending(key, now()) && (await store.reference(key))?.endsWith(":" + await depositDetail(context, data)) === true;
+  }
   async function submit(key: string, detail: string, steps: Pick<SubmitOnce, "check" | "build" | "confirm" | "allowPayerSignature">): Promise<Submission> {
     if (!sponsor || !store) return batchError("sponsor_unavailable");
-    return submitOnce({ connection, sponsor, store, key: "batch:" + network + ":" + key, detail, now: now(), retention: 600, ...steps });
+    return submitOnce({ connection, sponsor, store, key: recordKey(key), detail, now: now(), ...steps });
   }
   async function build(instructions: TransactionInstruction[]): Promise<VersionedTransaction> {
     const tx = await buildTransaction(connection, sponsor!.address, instructions);
@@ -488,7 +502,7 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     if (data.type === "refund") return refund(context, data);
     if (data.type !== "deposit") return batchError("payload_type");
     let tx: VersionedTransaction, state: ChannelState | undefined, target = data.deposit;
-    const sent = await submit("deposit:" + await messageHash(data.transaction, "setup_transaction"), data.id.toBase58() + ":" + data.deposit, { allowPayerSignature: true,
+    const sent = await submit(await depositKey(data), await depositDetail(context, data), { allowPayerSignature: true,
       async check() {
         admit(data, agreed(context));
         tx = await setupTransaction(context, data);
@@ -510,9 +524,11 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
     const config = parseBatchConfig(payment.payload.channelConfig, req, network), id = batchId(config, req, network);
     const voucher = parseBatchVoucher(t.operator ? settlement.extra?.voucher : payment.payload.voucher, id, publicKey(config.payerAuthorizer));
     const previous = await options.clientChannel?.(req);
-    const previousAmount = previous ? u64(previous.charged) : 0n;
-    const charged = u64(voucher.maxClaimableAmount) - previousAmount;
-    if (charged < 0n || charged > u64(req.amount) || (!t.operator && charged !== u64(req.amount)) ||
+    const seen = previous ? u64(previous.charged) : 0n, total = u64(voucher.maxClaimableAmount), price = u64(req.amount);
+    // The server counts from a higher total than this client saw after an answer got lost. `create` checked its proof.
+    const charged = t.operator ? u64(settlement.extra?.chargedAmount) : price, base = total - charged;
+    const unseen = t.operator && base > seen ? u64(await options.unobservedCeilings?.(req) ?? "0") : 0n;
+    if (charged > price || (t.operator ? base < seen || base > seen + unseen : base !== seen && req.extra?.channelState === undefined) ||
         settlement.extra?.chargedAmount !== charged.toString() ||
         settlement.extra?.commitmentId !== id.toBase58() + ":" + voucher.maxClaimableAmount) return batchError("voucher_payload");
     await options.onVoucher?.(config, voucher);

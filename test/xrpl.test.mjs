@@ -323,3 +323,33 @@ test("XRPL does not run an operation again for a payment that can no longer land
   assert.equal((await buy()).required.error, "invalid_xrpl_last_ledger");
   assert.equal(runs, 1);
 });
+
+test("XRPL upto runs one request per channel however the payment restates its terms", async () => {
+  const state = (extra) => (payment) => ({ ...payment, accepted: { ...payment.accepted, extra: { ...payment.accepted.extra, ...extra } } });
+  for (const restate of [(payment) => payment, state({ paymentFlow: "authorization" }), state({ assetTransferMethod: "default" }),
+    ({ payload }) => ({ x402Version: 1, scheme: "upto", network, payload })]) {
+    const { client, server } = uptoSetup(), payment = restate(await client.create(challenge(uptoTerms))); let runs = 0;
+    const run = async () => { runs++; await new Promise((resolve) => setTimeout(resolve, 5)); return "done"; };
+    const results = await Promise.all(Array.from({ length: 5 }, () => server.execute(challenge(uptoTerms), payment, run, { amount: () => "1000" })));
+    assert.equal(runs, 1);
+    assert.deepEqual(results.map((result) => result.required?.error).sort(), [...Array(4).fill("payment_pending"), undefined]);
+  }
+});
+
+test("XRPL upto frees the channel when the operation fails, but not once a claim was sent", async () => {
+  const { client, facilitator, resource, server } = uptoSetup(), payment = await client.create(challenge(uptoTerms));
+  const buy = (on, run) => on.execute(challenge(uptoTerms), payment, run, { amount: () => "1000" });
+  await assert.rejects(buy(server, () => { throw new Error("operation failed"); }), /operation failed/);
+  const lost = new XrplUptoResourceServer({ supported: () => facilitator.supported(), verify: (...request) => facilitator.verify(...request),
+    async settle() { throw new Error("connection lost"); } }).register(resource);
+  await assert.rejects(buy(lost, () => "done"), /connection lost/);
+  assert.equal((await buy(lost, () => assert.fail())).required.error, "payment_pending");
+  assert.equal((await buy(server, () => "done")).status, "ok");
+});
+
+test("XRPL stores drop expired claims only of the kind that expired", async () => {
+  const store = new MemoryXrplSettlementStore();
+  assert.ok(await store.claim("xrpl:0:payment", 90_000_000, 90_000_020));
+  for (let i = 0; i < 4097; i++) await store.claim("work:" + i, 1_800_000_000, 1_800_000_100);
+  assert.equal(await store.claim("xrpl:0:payment", 90_000_001, 90_000_020), undefined);
+});

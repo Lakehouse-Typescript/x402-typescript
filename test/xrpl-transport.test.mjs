@@ -93,3 +93,18 @@ test("XRPL submission fails for good only when every possible ledger was searche
   assert.equal((await transport(false).submit(blob, 1010, 990)).state, "pending", "the node misses some ledgers");
   assert.equal((await transport(true).submit(blob, 1010)).state, "pending", "the first ledger is unknown");
 });
+
+test("XRPL issued preflight reads balances and limits in scientific notation", async () => {
+  const preflight = (balance, limit) => xrplClientTransport({ async request({ command, account }) {
+    if (command === "account_info") return { result: { validated: true, account_data: { Account: account, Sequence: 10,
+      Balance: "1000000000", Flags: 0, OwnerCount: 0 } } };
+    return { result: { ledger_index: 1000, lines: [{ account: issuer.classicAddress, currency: "USD",
+      balance: account === payer.classicAddress ? balance : "0", limit }] } };
+  } }, options).preflightPayment({ Account: payer.classicAddress, Destination: recipient.classicAddress, Fee: "12",
+    ...Object.fromEntries(["Amount", "SendMax"].map((name) => [name, { currency: "USD", issuer: issuer.classicAddress, value: "10.5" }])) },
+  { networkId: 1, index: 1000, closeTime: 1800000000, reserveBase: "1000000", reserveIncrement: "200000" });
+  for (const [balance, limit, enough] of [["100", "9999999999999999e80", true], ["1050000000000000e-14", "1e9", true], ["1.05e1", "10.5", true],
+    ["1049999999999999e-14", "1e9", false], ["100", "1049999999999999e-14", false], ["1e-7", "1e9", false]]) {
+    assert.equal(await preflight(balance, limit), enough, balance + " " + limit);
+  }
+});

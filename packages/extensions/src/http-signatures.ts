@@ -175,13 +175,15 @@ export async function verifyHttpMessage(message: Request | Response, trust: Sign
   // The signer chose the covered components, so one that the message lacks makes the signature invalid.
   try { signed = base(parts, params, message, request); } catch { return false; }
   if (!verify(digest, signed, options as never, bytes)) return false;
-  if (parts.some((part) => part.name === "content-digest")) {
-    const subject = parts.find((part) => part.name === "content-digest")?.request ? request : message;
+  // A response signature can cover the digests of both the response and its request.
+  for (const part of parts.filter(({ name }) => name === "content-digest")) {
+    const subject = part.request ? request : message;
     if (!subject || subject.headers.get("content-digest") !== await contentDigest(subject)) return false;
   }
   if (trust.nonces) {
     if (typeof values.nonce !== "string" || !values.nonce) return false;
-    if (!await trust.nonces.claim(`http-signature:${values.keyid}:${values.nonce}`, now + (trust.maxAgeSeconds ?? 300) + skew)) return false;
+    // The nonce has to stay taken for as long as the signature is accepted, also when `created` lies ahead of this clock.
+    if (!await trust.nonces.claim(`http-signature:${values.keyid}:${values.nonce}`, values.created + (trust.maxAgeSeconds ?? 300) + skew + 1)) return false;
   }
   return true;
 }

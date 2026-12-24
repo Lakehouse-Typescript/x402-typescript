@@ -4,6 +4,7 @@ import type {
 } from "@x402-typescript/core";
 import type { Address } from "viem";
 import { batchContract, parseConfig, parseVoucher, u128 } from "./codec.js";
+import { leaving, noteRefund } from "./storage.js";
 import type { BatchRecord, BatchStore } from "./storage.js";
 
 function amountString(value: unknown): string {
@@ -29,7 +30,8 @@ export class BatchResourceServer extends ResourceServer {
         const voucher = parseVoucher(payment.payload.voucher);
         const key = requirements.network + ":" + voucher.channelId.toLowerCase();
         const record = active.get(key);
-        if (!record || !result.extra) throw new PaymentError("invalid_batch_settlement_evm_channel_state");
+        // Version 1 payments carry no accepted terms, so no record was opened for them.
+        if (!record || !result.extra) return { isValid: false, invalidReason: "invalid_batch_settlement_evm_channel_state" };
         if (record.chargeCount === 0 && !record.latest) record.charged = amountString(result.extra.totalClaimed);
         const expected = u128(record.charged) + (payment.payload.type === "refund" ? 0n : u128(requirements.amount));
         if (u128(voucher.maxClaimableAmount) !== expected) {
@@ -39,14 +41,24 @@ export class BatchResourceServer extends ResourceServer {
               signature: record.latest.voucher.signature } : {},
           } };
         }
+        const refund = leaving(record, result.extra.refundNonce);
+        if (!refund) delete record.refund;
+        else if (payment.payload.type !== "refund" && expected + refund > u128(amountString(result.extra.balance))) {
+          return { isValid: false, invalidReason: "invalid_batch_settlement_evm_cumulative_exceeds_balance", extra: result.extra };
+        }
         verified.set(key, result.extra);
         return result;
       },
       async settle(payment, requirements, options) {
         if (requirements.scheme !== "batch-settlement" || requirements.extra?.voucherManager === "facilitator" ||
-            !["deposit", "voucher"].includes(String(payment.payload.type))) return facilitator.settle(payment, requirements, options);
+            !["deposit", "voucher", "refund"].includes(String(payment.payload.type))) return facilitator.settle(payment, requirements, options);
         const voucher = parseVoucher(payment.payload.voucher), key = requirements.network + ":" + voucher.channelId.toLowerCase();
         const state = verified.get(key), record = active.get(key);
+        if (payment.payload.type === "refund") {
+          const result = await facilitator.settle(payment, requirements, options);
+          if (record) noteRefund(record, payment.payload.refundNonce, payment.payload.amount, result);
+          return result;
+        }
         if (!state || !record) throw new PaymentError("batch_verification_required");
         const settlement = payment.payload.type === "deposit" ? await facilitator.settle(payment, requirements, options)
           : { success: true, transaction: "", network: requirements.network, amount: "", payer: parseConfig(payment.payload.channelConfig).payer,
@@ -91,7 +103,7 @@ export class BatchResourceServer extends ResourceServer {
           record.latest = { config, voucher };
           return { record, result };
         }
-        return { ...(stored ? { record: stored } : {}), result };
+        return { ...(stored || record.refund ? { record } : {}), result };
       } finally { this.active.delete(verifyKey); this.verified.delete(verifyKey); }
     }).catch(async (error: unknown): Promise<ExecutionResult<T>> => {
       if (entered || !(error instanceof PaymentError)) throw error;

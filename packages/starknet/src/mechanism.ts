@@ -1,4 +1,4 @@
-import { MemorySettlementStore, PaymentError, isObject, randomHex } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, isObject, randomHex, sha256 } from "@x402-typescript/core";
 import type { Mechanism, Network, SettlementStore, VerifyContext } from "@x402-typescript/core";
 import {
   address, anyCaller, chains, execution, fail, felt, messageHash, parseOutside, signature, terms, transferEvent, typed, validSignature,
@@ -88,6 +88,14 @@ export function starknetExact(options: StarknetOptions): Mechanism {
     return { ...t, payer, outside, sig, key, req };
   }
   type Checked = ReturnType<typeof checked>;
+  /** Identifies the signed payload. Only the account contract can check a signature, so a retry has to repeat it exactly. */
+  const signedId = (c: Checked) => sha256(new TextEncoder().encode([messageHash(c.outside.data, c.payer), ...c.sig].map((v) => felt(v)).join()));
+  /** The stored transaction id, provided that transaction carries this very payment. */
+  async function sentFor(c: Checked, reference: string): Promise<string> {
+    const [id = "", signed] = reference.split(";");
+    if (signed !== undefined && signed !== await signedId(c)) throw new PaymentError("duplicate_settlement");
+    return id;
+  }
   async function preflight(c: Checked, fresh: boolean): Promise<StarknetSubmission> {
     const r = rpc(), e = executor(), t = clock(), after = c.outside.after, before = c.outside.before;
     if (address(e.address) !== c.feePayer || address(e.address) === c.payer) return fail("invalid_payment_requirements");
@@ -162,7 +170,7 @@ export function starknetExact(options: StarknetOptions): Mechanism {
       if (Date.now() >= end) break;
       await new Promise<void>((resolve) => setTimeout(resolve, Math.min(interval, end - Date.now())));
     }
-    await store.markPending(c.key, token, id);
+    await store.markPending(c.key, token);
     return { success: false, transaction: id, network: options.network, errorReason: "settlement_pending" };
   }
   return {
@@ -180,16 +188,17 @@ export function starknetExact(options: StarknetOptions): Mechanism {
     },
     async verify(context) {
       const c = checked(context);
-      if (await store.reference(c.key) !== undefined) throw new PaymentError("duplicate_settlement");
-      await preflight(c, true);
+      const existing = await store.reference(c.key);
+      if (existing === undefined) await preflight(c, true);
+      else if (!await store.isPending(c.key, Number(clock())) || !await sentFor(c, existing)) throw new PaymentError("duplicate_settlement");
       return { isValid: true, payer: c.payer };
     },
     async settle(context) {
       const c = checked(context), t = Number(clock()), existing = await store.reference(c.key);
       if (existing !== undefined) {
-        const token = await store.resume(c.key, t);
+        const id = await sentFor(c, existing), token = await store.resume(c.key, t);
         if (!token) throw new PaymentError("duplicate_settlement");
-        return observe(c, existing, token, true);
+        return observe(c, id, token, true);
       }
       const claim = await store.claim(c.key, t, Number.MAX_SAFE_INTEGER);
       if (!claim) throw new PaymentError("duplicate_settlement");
@@ -199,7 +208,7 @@ export function starknetExact(options: StarknetOptions): Mechanism {
       try {
         tx = await preflight(c, false);
         await store.markPending(executorKey, lock, tx.id);
-        await store.markPending(c.key, claim, tx.id);
+        await store.markPending(c.key, claim, tx.id + ";" + await signedId(c));
         try { await rpc().broadcast(tx); }
         catch (error) {
           if (error instanceof StarknetRpcError && rejectedBroadcast.includes(error.rpcCode)) {

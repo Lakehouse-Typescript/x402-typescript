@@ -61,6 +61,7 @@ export function validateBuilderEcho(required: PaymentRequired, payment: PaymentP
     throw new PaymentError("extension_echo_mismatch");
   }
   if (info.a !== undefined) code(info.a);
+  if (Array.isArray(info.s) && info.s.length > 10) throw new PaymentError("extension_echo_mismatch");
   services(info.s, 10);
 }
 

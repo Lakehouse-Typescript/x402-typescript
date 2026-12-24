@@ -331,3 +331,34 @@ test("an expired payment runs the operation again only when it is on the chain",
   mined = true; chain.unknown.clear();
   assert.equal((await buy()).status, "ok");
 });
+
+test("a buyer cannot send the merchant's own operations as a payment", async () => {
+  for (const paymentFlow of ["authorization", "escrow"]) {
+    const kit = setup({ authenticateAuthorizerRequest: async () => true, authorizeRefundFunding: async () => true }), req = withExtra({ paymentFlow }), payment = await kit.client.create(required(req));
+    assert.equal((await kit.server.execute(required(req), payment, () => "ok")).status, "ok");
+    const before = { ...kit.rpc.state }, sent = kit.rpc.calls.length;
+    const escrow = { requirements: withExtra({ paymentFlow: "escrow" }), payment, method: "eip3009", flow: "escrow", phase: "cancel", amount: "0" };
+    const { paymentInfo, saltNonce } = (await kit.mechanism.prepareSettlement(escrow)).payload, info = { paymentInfo, ...(saltNonce ? { saltNonce } : {}) };
+    for (const payload of [{ type: "refund", ...info, amount: "1000", expectedCapturableAmount: "0", expectedRefundableAmount: "1000" }, { type: "void", ...info },
+      { type: "capture", ...info, amount: "1", feeAmount: "0", feeReceiver: receiver.address, expectedCapturableAmount: "0", expectedRefundableAmount: "1000" }]) {
+      for (const message of [{ ...payment, payload }, { x402Version: 1, scheme: req.scheme, network, payload }]) {
+        const result = await kit.server.execute(required(req), message, () => assert.fail());
+        assert.deepEqual([result.status, result.required.error], ["required", prefix + "payload_type"], payload.type);
+      }
+    }
+    assert.deepEqual([kit.rpc.state, kit.rpc.calls.length], [before, sent]);
+  }
+});
+
+test("a capture can be refunded after its remainder was released separately", async () => {
+  const kit = setup({ authenticateAuthorizerRequest: async () => true, authorizeRefundFunding: async () => true }), { capture, release, payment } = await held(kit, terms, "600");
+  delete capture.payload.voidAuthorizerSignature;
+  assert.equal((await kit.facilitator.settle(capture, terms)).success, true);
+  assert.equal((await kit.facilitator.settle(await kit.mechanism.prepareSettlement({ requirements: terms, payment, method: "eip3009", flow: "escrow", phase: "cancel", amount: "0" }), terms)).success, true);
+  const { paymentInfo, saltNonce } = release.payload;
+  const refund = { ...release, payload: { type: "refund", paymentInfo, ...(saltNonce ? { saltNonce } : {}), amount: "600", expectedCapturableAmount: "0", expectedRefundableAmount: "600" } };
+  const result = await kit.facilitator.settle(refund, terms);
+  assert.equal(result.success, true, result.errorReason);
+  assert.deepEqual(kit.rpc.calls, ["authorize", "capture", "void", "refund"]);
+  assert.deepEqual(kit.rpc.state, { hold: 0n, refundable: 0n, collected: true });
+});

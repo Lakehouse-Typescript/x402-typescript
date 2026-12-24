@@ -95,7 +95,7 @@ test("Aptos rejects invalid signatures, gas limits, chain IDs and transfer effec
 });
 
 test("Aptos validates the owners and metadata of explicit fungible stores", async () => {
-  const { facilitator, transport, stores } = setup();
+  const { facilitator, transport, stores, calls } = setup();
   const source = primaryStore(sender, asset), destination = primaryStore(recipient, asset);
   stores.set(source, { owner: sender, asset });
   stores.set(destination, { owner: recipient, asset });
@@ -110,6 +110,16 @@ test("Aptos validates the owners and metadata of explicit fungible stores", asyn
   stores.set(destination, { owner: sender, asset });
   assert.equal((await facilitator.verify(payment, base)).isValid, false);
   assert.equal(typeof transport.store, "function");
+  // A store that somebody created for the recipient can carry the right to take it back.
+  const planted = "0x" + "55".repeat(32);
+  stores.set(planted, { owner: recipient, asset });
+  calls.events = [makeEvent(planted)];
+  const redirected = new SimpleTransaction(new RawTransaction(AccountAddress.from(sender), 7n, new TransactionPayloadEntryFunction(
+    EntryFunction.build("0x1::fungible_asset", "transfer", [parseTypeTag("0x1::fungible_asset::FungibleStore")],
+      [AccountAddress.from(source), AccountAddress.from(planted), new U64(12345n)])), 20000n, 100n, 1_800_000_060n, new ChainId(2)));
+  const signed = generateSignedTransaction({ transaction: redirected, senderAuthenticator: payer.signTransactionWithAuthenticator(redirected) });
+  assert.equal((await facilitator.verify({ ...payment, payload: { transaction: Buffer.from(signed).toString("base64") } }, base)).invalidReason,
+    "invalid_exact_aptos_payload_transfer");
 });
 
 test("Aptos reconciles a pending sponsored transaction using its stored hash", async () => {
@@ -176,4 +186,18 @@ test("Aptos rejects payment splits", async () => {
   const split = { ...base, extra: { splits: [{ payTo: recipient, amount: "1" }] } };
   assert.equal((await facilitator.verify({ ...payment, accepted: split }, split)).invalidReason, "unsupported_payment_splits");
   await assert.rejects(buyer.create(challenge(split)), { code: "unsupported_payment_splits" });
+});
+
+test("Aptos reads node addresses that leave out leading zeros", async () => {
+  const short = (value) => "0x" + value.slice(2).replace(/^0+/, "");
+  let merchant = 1n, payTo;
+  do { payTo = "0x" + (merchant++).toString(16).padStart(64, "0"); } while (!primaryStore(payTo, asset).startsWith("0x0"));
+  const terms = { ...base, payTo }, { buyer, facilitator, calls } = setup(terms);
+  calls.events = [makeEvent("0xa", "7"), makeEvent(short(primaryStore(payTo, asset)))];
+  const payment = await buyer.create(challenge(terms));
+  assert.equal((await facilitator.verify(payment, terms)).invalidReason, undefined);
+  assert.equal((await facilitator.settle(payment, terms)).success, true);
+  const transport = new AptosRestTransport("https://aptos.example/v1", async (url) => Response.json({
+    data: url.endsWith("ObjectCore") ? { owner: "0x1f" } : { metadata: { inner: "0xa" } } }));
+  assert.deepEqual(await transport.store(payTo), { owner: "0x" + "1f".padStart(64, "0"), asset: "0x" + "a".padStart(64, "0") });
 });

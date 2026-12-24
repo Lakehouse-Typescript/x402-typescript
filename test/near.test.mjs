@@ -198,3 +198,22 @@ test("NEAR advertises its relayer and reports standard payment errors", async ()
   state.balance = "122";
   assert.equal((await facilitator.verify(payment(key), terms)).invalidReason, "insufficient_funds");
 });
+
+test("NEAR accepts tokens without a storage standard, whose nodes report the missing method inside the result", async () => {
+  const { key } = setup(), block_hash = baseEncode(new Uint8Array(32).fill(7)), at = { block_hash, block_height: 1000 };
+  const bytes = (value) => [...Buffer.from(JSON.stringify(value))]; let error = "wasm execution failed with error: MethodResolveError(MethodNotFound)";
+  const node = async (_url, init) => {
+    const { id, method, params } = JSON.parse(init.body), answer = (result) => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "status") return answer({ chain_id: "testnet" });
+    if (method === "block") return answer({ header: { hash: block_hash, height: 1000 } });
+    if (params.request_type === "view_access_key") return answer({ ...at, nonce: 10, permission: "FullAccess" });
+    if (params.request_type === "view_account") return answer({ ...at, code_hash: baseEncode(new Uint8Array(32).fill(9)) });
+    return answer(params.method_name === "ft_balance_of" ? { ...at, logs: [], result: bytes("999") } : { ...at, logs: [], error });
+  };
+  const facilitator = new PaymentFacilitator().register(nearExact({ network, transport: new NearRpc("http://localhost:1", network, node),
+    relayer: nearKeyPairSigner("relay.testnet", relayKey), allowedAssets: [terms.asset] }), [network]);
+  const accepted = await facilitator.verify(payment(key), terms);
+  assert.equal(accepted.isValid, true, accepted.invalidReason);
+  error = "wasm execution failed with error: HostError(GuestPanic)";
+  assert.equal((await facilitator.verify(payment(key), terms)).isValid, false);
+});

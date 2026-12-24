@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { TronWeb, utils } from "tronweb";
 import { decodeFunctionData, hashTypedData } from "viem";
-import { PaymentClient, PaymentError, PaymentFacilitator, MemorySettlementStore } from "x402-typescript/core";
+import { PaymentClient, PaymentError, PaymentFacilitator, MemorySettlementStore, ResourceServer } from "x402-typescript/core";
 import {
   abi, authorizationData, deployments, permitData, tronAddress, tronHex, tronExact, tronPrivateKeySigner, TronRpc, tronTransferEvidence,
 } from "x402-typescript/tron";
@@ -207,4 +207,28 @@ test("TRON RPC separates refused broadcasts from uncertain ones", async () => {
     if (refused) await assert.rejects(() => rpc.broadcast(prepared), { code: "facilitator_unavailable" }, answer.code);
     else await rpc.broadcast(prepared);
   }
+});
+
+test("TRON completes a purchase whose payment landed after the first answer", async () => {
+  const { state, buyer, facilitator } = setup(), req = terms("tip3009"), required = challenge(req);
+  const server = new ResourceServer(facilitator).register(tronExact({ network })), payment = await buyer.create(required); let runs = 0;
+  const buy = () => server.execute(required, payment, () => ++runs);
+  state.receipt = false;
+  assert.equal((await buy()).settlement.errorReason, "settlement_pending");
+  state.receipt = true; state.nonce = 1n;
+  assert.equal((await buy()).status, "ok");
+  assert.equal((await buy()).required.error, "duplicate_settlement");
+  assert.deepEqual([runs, state.broadcasts], [2, 1]);
+});
+
+test("TRON does not take a sent transaction for another payment under the same nonce", async () => {
+  const { state, buyer, facilitator } = setup(), req = terms("tip3009"), payment = await buyer.create(challenge(req));
+  state.receipt = false;
+  assert.equal((await facilitator.settle(payment, req)).errorReason, "settlement_pending");
+  const other = { ...req, amount: "1" }, authorization = { ...payment.payload.authorization, value: "1" };
+  const second = { ...payment, accepted: other, payload: { authorization, signature: await buyerKey.signTypedData(authorizationData(other, authorization)) } };
+  assert.equal((await facilitator.verify(second, other)).invalidReason, "duplicate_settlement");
+  assert.equal((await facilitator.settle(second, other)).errorReason, "duplicate_settlement");
+  state.receipt = true;
+  assert.equal((await facilitator.settle(payment, req)).success, true);
 });

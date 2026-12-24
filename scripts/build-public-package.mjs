@@ -25,15 +25,16 @@ function copyTree(sourceDirectory, targetDirectory, workspaceId, kind) {
     const relativePath = relative(sourceDirectory, source);
     const basename = relativePath.split(/[\\/]/).at(-1);
     if (basename.endsWith(".map")) continue;
-    if (kind === "types" ? !basename.endsWith(".d.ts") : !basename.endsWith(".js")) continue;
-    const outputRelativePath = kind === "cjs" ? relativePath.replace(/\.js$/, ".cjs") : relativePath;
+    const declaration = basename.endsWith(".d.ts");
+    if (kind === "types" ? !declaration : !basename.endsWith(".js") && !(kind === "cjs" && declaration)) continue;
+    const outputRelativePath = kind === "cjs" ? relativePath.replace(/\.d\.ts$/, ".d.cts").replace(/\.js$/, ".cjs") : relativePath;
     const destination = join(targetDirectory, workspaceId, outputRelativePath);
     mkdirSync(dirname(destination), { recursive: true });
     let contents = readFileSync(source, "utf8");
     if (kind === "cjs") {
       contents = contents.replace(/(["'])(@x402-typescript\/[^"']+)\1/g, (match, quote, specifier) => {
         const publicPath = `./${specifier.slice("@x402-typescript/".length)}`;
-        const target = publicManifest.exports[publicPath]?.require;
+        const target = publicManifest.exports[publicPath]?.require.default;
         if (!target) throw new Error(`${source} imports an unknown workspace path ${specifier}`);
         const path = relative(dirname(destination), resolve(root, target));
         return `${quote}${path.startsWith(".") ? path : `./${path}`}${quote}`;
@@ -63,9 +64,11 @@ for (const workspace of workspaces) {
 }
 
 for (const [subpath, conditions] of Object.entries(publicManifest.exports)) {
-  for (const key of ["types", "import", "require"]) {
-    const target = resolve(root, conditions[key]);
-    if (!existsSync(target)) throw new Error(`${subpath} ${key} target is missing: ${target}`);
+  for (const format of ["import", "require"]) {
+    for (const [key, path] of Object.entries(conditions[format])) {
+      const target = resolve(root, path);
+      if (!existsSync(target)) throw new Error(`${subpath} ${format} ${key} target is missing: ${target}`);
+    }
   }
 }
 

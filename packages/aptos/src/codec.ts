@@ -17,6 +17,12 @@ export function address(value: unknown): string {
   return value.toLowerCase();
 }
 
+/** Reads an address from a node, which leaves out leading zeros. Payment terms have to state all 64 digits. */
+export function nodeAddress(value: unknown): string {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]{1,64}$/.test(value)) return fail("address");
+  return "0x" + value.slice(2).toLowerCase().padStart(64, "0");
+}
+
 export function amount(value: unknown): bigint {
   if (!isAtomicAmount(value) || value.length > 20 || BigInt(value) < 1n || BigInt(value) >= 1n << 64n) return fail("amount");
   return BigInt(value);

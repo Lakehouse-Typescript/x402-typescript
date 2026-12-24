@@ -121,7 +121,7 @@ export function solanaExact(options: SolanaOptions): Mechanism {
     if (!wallet) return fail("payment_wallet_unavailable");
     await chain();
     const parsed = terms(req, 8, true), versions = req.extra?.transactionVersions === undefined ? [0] : req.extra.transactionVersions;
-    if (!Array.isArray(versions) || !versions.every(Number.isInteger) || !versions.includes(0)) return fail("unsupported_transaction_version");
+    if (!Array.isArray(versions) || !versions.every((version) => version === 0 || version === 1) || !versions.includes(0)) return fail("unsupported_transaction_version");
     if (parsed.fee.equals(wallet.address)) return fail("invalid_exact_svm_payload_transaction_fee_payer_transferring_funds");
     const { mint, program, decimals } = await mintInfo(req);
     const source = ata(wallet.address, mint, program);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { lib } from "@keetanetwork/keetanet-client";
-import { PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { PaymentClient, PaymentError, PaymentFacilitator } from "x402-typescript/core";
 import { keetaExact, MemoryKeetaSubmissionLock } from "x402-typescript/keeta";
 
 const payer = lib.Account.fromSeed("1".repeat(64), 0);
@@ -174,4 +174,17 @@ test("Keeta reports payments that expire while queued and rejects splits", async
   const split = { ...base, extra: { splits: [{ payTo: base.payTo, amount: "1" }] } };
   assert.equal((await facilitator.verify({ ...payment, accepted: split }, split)).invalidReason, "unsupported_payment_splits");
   await assert.rejects(buyer.create(challenge(split)), { code: "unsupported_payment_splits" });
+});
+
+test("Keeta frees a payment that never got the submission lock", async () => {
+  const { options, buyer, calls } = setup(), payment = await buyer.create(challenge(base));
+  let busy = true;
+  const facilitator = new PaymentFacilitator().register(keetaExact({ ...options, lock: { run: async (_, operation) => {
+    if (busy) throw new PaymentError("submission_lock_busy");
+    return operation();
+  } } }), [network]);
+  assert.equal((await facilitator.settle(payment, base)).errorReason, "submission_lock_busy");
+  busy = false; calls.published = true;
+  assert.equal((await facilitator.settle(payment, base)).success, true);
+  assert.equal(calls.submits, 1);
 });

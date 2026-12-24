@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Address, beginCell, internal, loadMessage, storeMessageRelaxed } from "@ton/core";
 import { keyPairFromSeed } from "@ton/crypto";
-import { MemorySettlementStore, PaymentClient, PaymentFacilitator } from "x402-typescript/core";
+import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
 import {
   boc, cellFromBase64, internalTransferOpcode, parseSettlement, relayBody, signedParts, tonExact, tonKeySigner,
   TonCenterEmulator, TonRpc, w5CodeHash, wrapSigned,
@@ -17,7 +17,7 @@ const terms = { scheme: "exact", network, asset: asset.toRawString(), payTo: rec
   amount: "12345", maxTimeoutSeconds: 120, extra: { areFeesSponsored: true, forwardTonAmount: "1000",
     responseDestination: recipient.toRawString(), forwardPayload: boc(beginCell().storeUint(123, 16).endCell()) } };
 const challenge = { x402Version: 2, resource: { url: "https://example.test/item" }, accepts: [terms] };
-function setup() {
+function setup(store = new MemorySettlementStore()) {
   const state = { time: now, active: false, code: true, allowed: true, balance: 20000n, seqno: 0,
     simulation: true, confirmed: true, sends: 0, traceOverride: undefined };
   const transport = {
@@ -76,7 +76,7 @@ function setup() {
     return trace;
   } };
   const common = { network, assets: [asset.toRawString()], transport, relay, emulator,
-    store: new MemorySettlementStore(), now: () => state.time, confirmationTimeoutMs: 2, pollIntervalMs: 1 };
+    store, now: () => state.time, confirmationTimeoutMs: 2, pollIntervalMs: 1 };
   return { state, transport, client: new PaymentClient({ policy: () => true }).register(tonExact({ ...common, signer })),
     facilitator: new PaymentFacilitator().register(tonExact(common), [network]) };
 }
@@ -118,9 +118,10 @@ test("TON resumes a pending relay without signing a second payment", async () =>
   const { client, facilitator, state } = setup(), payment = await client.create(challenge);
   state.confirmed = false;
   assert.equal((await facilitator.settle(payment, terms)).errorReason, "settlement_pending");
-  assert.equal((await facilitator.verify(payment, terms)).invalidReason, "duplicate_settlement");
+  assert.equal((await facilitator.verify(payment, terms)).isValid, true);
   state.confirmed = true;
   assert.equal((await facilitator.settle(payment, terms)).success, true);
+  assert.equal((await facilitator.verify(payment, terms)).invalidReason, "duplicate_settlement");
   assert.equal(state.sends, 2);
 });
 test("TON Center emulator sends signed BoCs and rejects incomplete responses", async () => {
@@ -229,4 +230,29 @@ test("TON Center emulator reads the live response layout", async () => {
   const result = await emulator.emulate(submission, path);
   assert.deepEqual(result.map((s) => s.hash), steps.map((s) => s.hash));
   assert.equal(result[1].outgoing[0].forwardFee, 40n);
+});
+test("TON completes a purchase whose payment landed after the first answer", async () => {
+  const { state, client, facilitator } = setup(), server = new ResourceServer(facilitator).register(tonExact({ network }));
+  const payment = await client.create(challenge); let runs = 0;
+  const buy = () => server.execute(challenge, payment, () => ++runs);
+  state.confirmed = false;
+  const first = await buy();
+  assert.equal(first.settlement.errorReason, "settlement_pending");
+  state.confirmed = true;
+  assert.equal((await buy()).status, "ok");
+  assert.equal((await buy()).required.error, "duplicate_settlement");
+  assert.equal(runs, 2);
+});
+test("TON frees a payment that could not be recorded before the broadcast", async () => {
+  for (const failing of [1, 2]) {
+    let writes = 0;
+    const store = new class extends MemorySettlementStore {
+      async markPending(...record) { if (++writes === failing) throw new Error("store offline"); return super.markPending(...record); }
+    }();
+    const { state, client, facilitator } = setup(store), payment = await client.create(challenge);
+    assert.equal((await facilitator.settle(payment, terms)).success, false);
+    assert.equal(state.sends, 0);
+    const retried = await facilitator.settle(payment, terms);
+    assert.equal(retried.success, true, retried.errorReason);
+  }
 });

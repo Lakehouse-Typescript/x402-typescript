@@ -345,7 +345,7 @@ test("only managed deposits report a charge in the facilitator response", async 
   assert.equal(result.success, true, JSON.stringify(result));
   assert.deepEqual(Object.keys(result.extra), ["channelState"]);
   const mechanism = batchEvm({ network, now: () => now, transport: rpc }), store = new MemoryBatchStore();
-  const paid = await new BatchResourceServer(facilitator, store).register(mechanism).execute(required(req), payment, () => "ok", { amount: () => "40" });
+  const paid = await new BatchResourceServer(facilitatorFor({ transport: rpc }), store).register(mechanism).execute(required(req), payment, () => "ok", { amount: () => "40" });
   assert.equal(paid.settlement.extra.chargedAmount, "40");
   assert.equal(paid.settlement.extra.channelState.chargedCumulativeAmount, "40");
   const shared = managedTerms(), custody = managed(transport({ balance: 0n })).facilitator;
@@ -412,4 +412,100 @@ test("server-authored operations do not need the terms of a paid request", async
   const paid = await facilitatorFor({ transport: transport() }).verify({ x402Version: 2, accepted: { ...sparse, amount: "100" },
     payload: { type: "voucher", channelConfig: config, voucher: await voucher(config, 100) } }, { ...sparse, amount: "100" });
   assert.equal(paid.invalidReason, prefix + "withdraw_delay_mismatch");
+});
+
+/** Both ways to run a merchant whose facilitator holds the receiver authorizer's key. */
+function merchant(managedMode, rpc, clock = () => now) {
+  const req = managedMode ? managedTerms() : terms({ receiverAuthorizer: authorizer.address }); let runs = 0;
+  const facilitator = facilitatorFor({ transport: rpc, now: clock, receiverSigner: viemSigner(authorizer), authorizeOperation: async () => true,
+    ...(managedMode ? { store: new MemoryBatchStore(), managed: { receiverAuthorizer: authorizer.address, withdrawDelay: 900 } } : {}) });
+  const mechanism = batchEvm({ network, now: clock, ...(managedMode ? { refundSigner: viemSigner(refunder) } : {}) });
+  const server = (managedMode ? new ResourceServer(facilitator) : new BatchResourceServer(facilitator, new MemoryBatchStore())).register(mechanism);
+  return { req, config: channel(req), facilitator, server, get runs() { return runs; },
+    buy: (payment) => server.execute(required(req), payment, () => ++runs) };
+}
+
+test("a buyer cannot state in a refund how much the server may claim", async () => {
+  for (const mode of [false, true]) {
+    const rpc = transport({ balance: 200n }), { req, config, buy } = merchant(mode, rpc);
+    assert.equal((await buy(await pay(req, "voucher", config, 100))).status, "ok");
+    const refund = await pay(req, "refund", config, 100), { signature } = refund.payload.voucher;
+    for (const claims of [[], [{ voucher: { channel: config, maxClaimableAmount: "100" }, signature, totalClaimed: "1" }]]) {
+      const result = await buy({ ...refund, payload: { ...refund.payload, claims } });
+      assert.equal(result.required.error, prefix + "refund_payload");
+    }
+    assert.equal(rpc.calls.length, 0);
+    const result = await buy(refund);
+    assert.deepEqual([result.status, result.settlement.amount], ["operation", "100"]);
+    const [claim] = rpc.calls[0].args[0].map((data) => decodeFunctionData({ abi: batchAbi, data }));
+    assert.equal(claim.args[0][0].totalClaimed, 100n);
+  }
+});
+
+test("a refund with an unknown outcome is sent once and keeps its amount out of reach", async () => {
+  for (const mode of [false, true]) {
+    let time = now, lost = true;
+    const rpc = transport(), { req, config, buy } = merchant(mode, rpc, () => time);
+    rpc.confirm = async () => { if (lost) throw new Error("timeout"); return "success"; };
+    assert.equal((await buy(await pay(req, "voucher", config, 100))).status, "ok");
+    const refund = await pay(req, "refund", config, 100);
+    assert.equal((await buy(refund)).settlement.errorReason, "settlement_pending");
+    assert.equal(rpc.calls.length, 1);
+    for (const wait of [0, 61, 3000]) {
+      time = now + wait;
+      assert.equal((await buy(await pay(req, "voucher", config, 200))).required.error, prefix + "cumulative_exceeds_balance");
+    }
+    // The refund landed: its nonce is used, and what is left has been charged.
+    Object.assign(rpc.chain, { balance: 100n, claimed: 100n, nonce: 1n }); lost = false;
+    assert.equal((await buy(await pay(req, "voucher", config, 200))).required.error, prefix + "cumulative_exceeds_balance");
+    rpc.chain.balance = 500n;
+    assert.equal((await buy(await pay(req, "voucher", config, 200))).status, "ok");
+    assert.equal(rpc.calls.length, 1);
+  }
+});
+
+test("a batch purchase completes when its deposit landed after the first answer", async () => {
+  for (const mode of [false, true]) {
+    const rpc = transport({ balance: 0n }), landed = new Set(), { send } = rpc; let lost = true;
+    rpc.simulate = async ({ functionName, args }) => { if (functionName === "deposit" && landed.has(args[3])) throw new Error("authorization is used"); };
+    rpc.send = async (call) => { landed.add(call.args[3]); rpc.chain.balance += call.args[1]; return send(call); };
+    rpc.confirm = async () => { if (lost) throw new Error("timeout"); return "success"; };
+    const shop = merchant(mode, rpc), { req, config, buy } = shop;
+    const payment = await pay(req, "deposit", config, 100, { deposit: deposit(1000) });
+    assert.equal((await buy(payment)).settlement.errorReason, "settlement_pending");
+    lost = false;
+    // The balance already holds this deposit, so it cannot back a voucher for twice as much.
+    const raised = await pay(req, "deposit", config, 1500, { deposit: payment.payload.deposit });
+    assert.equal((await shop.facilitator.settle(raised, req)).success, false);
+    const completed = await buy(payment);
+    assert.equal(completed.status, "ok", completed.required?.error);
+    assert.equal((await buy(payment)).status, "required");
+    assert.equal((await buy(await pay(req, "voucher", config, 200))).status, "ok");
+    assert.deepEqual([shop.runs, rpc.calls.length], [3, 1]);
+  }
+});
+
+test("a confirmed claim restarts the count of charges, except those made after it was sent", async () => {
+  const rpc = transport(), claimed = parseAbi(["event Claimed(bytes32 indexed channelId,address indexed sender,uint128 claimAmount,uint128 newTotalClaimed)"]);
+  const { facilitator, req, config } = merchant(true, rpc), id = channelId(network, config);
+  const charge = async (total) => (await facilitator.settle(await pay(req, "voucher", config, total), req)).extra.chargeCount;
+  const claim = async (total, during) => {
+    const { payload: { voucher: { signature } } } = await pay(req, "voucher", config, total);
+    rpc.confirm = async () => { await during?.(); rpc.chain.claimed = BigInt(total); return "success"; };
+    return facilitator.settle({ x402Version: 2, accepted: req, payload: { type: "claim", claims: [{ voucher: { channel: config, maxClaimableAmount: String(total) }, signature, totalClaimed: String(total) }] } }, req);
+  };
+  rpc.logs = async () => [{ address: batchContract, topics: encodeEventTopics({ abi: claimed, eventName: "Claimed", args: { channelId: id, sender: operator.address } }),
+    data: encodeAbiParameters([{ type: "uint128" }, { type: "uint128" }], [rpc.chain.claimed, rpc.chain.claimed]) }];
+  assert.deepEqual([await charge(100), await charge(200)], [1, 2]);
+  assert.equal((await claim(200, () => charge(300))).success, true);
+  assert.equal(await charge(400), 2, "one charge while the claim was on its way, one after it");
+  rpc.logs = async () => [];
+  assert.equal((await claim(400)).success, true);
+  assert.equal(await charge(500), 3, "a claim that moved nothing");
+});
+
+test("the batch server answers a version 1 payment with a challenge", async () => {
+  const rpc = transport(), { req, config, server } = merchant(false, rpc), { payload } = await pay(req, "voucher", config, 100);
+  const result = await server.execute(required(req), { x402Version: 1, scheme: req.scheme, network, payload }, () => assert.fail());
+  assert.deepEqual([result.status, result.required.error], ["required", prefix + "channel_state"]);
 });

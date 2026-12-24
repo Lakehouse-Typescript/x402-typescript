@@ -35,7 +35,8 @@ export function nodeRequest(request: IncomingMessage, origin: string, includeBod
   const url = requestUrl(request, origin);
   const headers = new Headers();
   for (let i = 0; i < request.rawHeaders.length; i += 2) {
-    headers.append(request.rawHeaders[i]!, request.rawHeaders[i + 1]!);
+    // HTTP/2 lists pseudo-headers such as `:path` here, which `Headers` refuses.
+    if (!request.rawHeaders[i]!.startsWith(":")) headers.append(request.rawHeaders[i]!, request.rawHeaders[i + 1]!);
   }
   const method = request.method ?? "GET";
   const body = includeBody && method !== "GET" && method !== "HEAD" && !request.readableEnded

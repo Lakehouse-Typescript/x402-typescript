@@ -144,11 +144,10 @@ export async function a2aTask(
   execute: () => A2aTask | Promise<A2aTask>,
   options: A2aTaskOptions = {},
 ): Promise<A2aTask> {
-  const version = options.version ?? 2;
   let payment: PaymentMessage | undefined;
   const refuse = (errorReason: string): A2aTask => settledTask({ kind: "task", id: taskId, status: { state: "failed" } }, [{
     success: false, errorReason, transaction: "",
-    network: payment?.x402Version === 2 ? payment.accepted.network : required.accepts[0]?.network ?? "",
+    network: payment?.x402Version === 2 ? payment.accepted.network : payment?.network ?? required.accepts[0]?.network ?? "",
   }]);
   try {
     payment = readA2aPayment(message);
@@ -158,7 +157,7 @@ export async function a2aTask(
   let result: ExecutionResult<A2aTask>;
   try {
     result = await server.execute(required, payment, execute, {
-      version, shouldSettle: (task) => !unpaidStates.includes(task.status.state),
+      version: options.version ?? payment?.x402Version ?? 2, shouldSettle: (task) => !unpaidStates.includes(task.status.state),
       ...(options.amount ? { amount: options.amount } : {}),
       ...(options.bindPayment ? { bindPayment: (bound: PaymentPayload) => options.bindPayment!(message, bound) } : {}),
     });

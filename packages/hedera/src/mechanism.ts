@@ -250,9 +250,11 @@ export function hederaExact(options: HederaOptions): Mechanism {
       return { payload: { transaction } };
     },
     async verify(context) {
-      const c = checked(context);
-      if (await store.reference(c.key) !== undefined) throw new PaymentError("duplicate_settlement");
-      await preflight(c);
+      const c = checked(context), existing = await store.reference(c.key);
+      // A buyer whose payment was pending sends it again. Settling it then reports the outcome.
+      if (existing !== undefined) {
+        if (readRef(existing).binding !== c.binding || !await store.isPending(c.key, clock())) throw new PaymentError("duplicate_settlement");
+      } else await preflight(c);
       return { isValid: true, payer: "tx" in c ? c.senders[0]! : c.authorization.payer };
     },
     async settle(context) {

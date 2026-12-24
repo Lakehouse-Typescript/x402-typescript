@@ -257,3 +257,10 @@ test("Solana upto accepts wallet guard instructions after the open", async () =>
   assert.equal(await reason((ix) => [...ix, new TransactionInstruction({ programId: lighthouse, data: Buffer.from([6]),
     keys: [{ pubkey: key(49).publicKey, isSigner: false, isWritable: true }] })]), "invalid_svm_channel_privileges");
 });
+
+test("Solana upto accepts only transaction versions 0 and 1 in an offer", async () => {
+  for (const [versions, accepted] of [[[0], true], [[0, 1], true], [[0, 2], false], [[0, "1"], false]]) {
+    const created = await setup({ extra: { transactionVersions: versions } }).create().then(() => true, (error) => error.code);
+    assert.equal(created, accepted || "unsupported_transaction_version", JSON.stringify(versions));
+  }
+});

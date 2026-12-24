@@ -15,7 +15,7 @@ const facilitatorBodyLimit = 1_048_576;
 export interface FacilitatorHttpOptions {
   fetch?: typeof globalThis.fetch;
   headers?: () => HeadersInit | Promise<HeadersInit>;
-  /** How long to wait for an answer. The default of 90 seconds leaves time for on-chain confirmation. */
+  /** How long to wait for an answer. The default of 120 seconds leaves time for on-chain confirmation. */
   timeoutMs?: number;
   legacyNetworks?: LegacyNetworks;
 }

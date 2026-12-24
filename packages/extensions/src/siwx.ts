@@ -167,8 +167,8 @@ export async function verifySignIn(
     if (!Number.isFinite(starts)) return fail("invalid_siwx_not_before");
     if (starts > now) return fail("invalid_siwx_not_yet_valid");
   }
-  const chain = challenge.supportedChains.find((item) => item.chainId === raw.chainId && item.type === raw.type &&
-    (item.signatureScheme ?? undefined) === (raw.signatureScheme === "eip191" && item.signatureScheme === undefined ? undefined : raw.signatureScheme));
+  // `signatureScheme` only tells wallets how to sign. The configured verifier decides which signatures count.
+  const chain = challenge.supportedChains.find((item) => item.chainId === raw.chainId && item.type === raw.type);
   if (!chain || !chainValid(chain)) return fail("invalid_siwx_unsupported_chain");
   const message = signInMessage(challenge.info, raw.address, chain);
   let valid = false;
@@ -190,7 +190,7 @@ export async function verifySignIn(
   }
   if (!valid) return fail("invalid_siwx_signature");
   if (!await store.consume(raw.nonce)) return fail("invalid_siwx_nonce");
-  return { address: raw.address, chainId: chain.chainId };
+  return { address: chain.type === "eip191" ? getAddress(raw.address) : raw.address, chainId: chain.chainId };
 }
 
 const proofSchema = {
