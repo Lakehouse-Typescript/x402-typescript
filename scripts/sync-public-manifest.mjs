@@ -119,7 +119,7 @@ const generatedManifest = {
   ...packageManifest,
   name: "x402-typescript",
   version: packageManifest.version ?? "0.1.0",
-  description: "A TypeScript implementation of the x402 payment protocol",
+  description: packageManifest.description ?? "Send and accept HTTP payments in TypeScript using the x402 protocol.",
   license: "Apache-2.0",
   homepage: "https://github.com/Lakehouse-Typescript/x402-typescript#readme",
   repository: { type: "git", url: "git+https://github.com/Lakehouse-Typescript/x402-typescript.git" },
