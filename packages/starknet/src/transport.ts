@@ -1,5 +1,6 @@
 import { Account, hash, transaction } from "starknet";
 import type { Call } from "starknet";
+import type { StarknetCall } from "./codec.js";
 import { isObject } from "@x402-typescript/core";
 import { address, chains, fail, felt } from "./codec.js";
 import type { Network } from "@x402-typescript/core";
@@ -10,7 +11,7 @@ export class StarknetRpcError extends Error {
 export interface StarknetSubmission { id: string; transaction: Record<string, unknown> }
 export interface StarknetExecutor {
   address: string;
-  build(call: Call): Promise<StarknetSubmission>;
+  build(call: StarknetCall): Promise<StarknetSubmission>;
 }
 export interface StarknetEvent { from_address?: string; keys?: string[]; data?: string[] }
 export interface StarknetReceipt {
@@ -81,7 +82,18 @@ export class StarknetRpc implements StarknetTransport {
   }
 }
 
-type Bounds = NonNullable<NonNullable<Parameters<Account["getSignedTransaction"]>[1]>["resourceBounds"]>;
+export type StarknetResourceBounds = Record<"l1_gas" | "l2_gas" | "l1_data_gas", {
+  max_amount: bigint;
+  max_price_per_unit: bigint;
+}>;
+type Bounds = StarknetResourceBounds;
+
+export interface StarknetAccount {
+  readonly address: string;
+  readonly cairoVersion?: string | undefined;
+  readonly provider: { getChainId(): Promise<string> };
+  getSignedTransaction(calls: StarknetCall | StarknetCall[], options?: { resourceBounds?: Bounds }): Promise<object>;
+}
 function boundsCost(bounds: Bounds): bigint {
   let total = 0n;
   for (const name of ["l1_gas", "l2_gas", "l1_data_gas"] as const) {
@@ -96,10 +108,12 @@ function boundsCost(bounds: Bounds): bigint {
 
 export class StarknetAccountExecutor implements StarknetExecutor {
   readonly address: string;
+  constructor(account: StarknetAccount, network: Network, bounds: Bounds, maxFeeFri: bigint);
   constructor(private readonly account: Account, private readonly network: Network, private readonly bounds: Bounds, maxFeeFri: bigint) {
     this.address = address(account.address);
     if (!chains[network] || maxFeeFri < 1n || boundsCost(bounds) > maxFeeFri) return fail("invalid_payment_requirements");
   }
+  build(call: StarknetCall): Promise<StarknetSubmission>;
   async build(call: Call): Promise<StarknetSubmission> {
     const chain = chains[this.network]!;
     if (felt(await this.account.provider.getChainId()) !== felt(chain)) return fail("invalid_network");

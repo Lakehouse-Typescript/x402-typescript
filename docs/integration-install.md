@@ -31,3 +31,15 @@ Both Solana entry points use the v1 `PublicKey` API. Install `@solana/web3.js@1`
 | `ton` | `npm install @ton/core @ton/crypto @ton/ton` |
 | `tron` | `npm install tronweb viem` |
 | `xrpl` | `npm install xrpl` |
+
+## TypeScript adapter inputs
+
+Use the types from the adapter entry point for application settings, such as
+`AptosOptions`, `KeetaOptions`, `StarknetOptions` and `TronRpcOptions`. They
+describe the operations the adapter uses. Pass the SDK objects from the
+packages listed above at runtime. Import SDK-specific types directly from
+the SDK when you need its wider API.
+
+Payment requirements express `maxTimeoutSeconds` in whole seconds. For example,
+use `60` for one minute. Cloudflare terms also accept an omitted window or
+zero. Server-authored batch settlement operations can use zero.

@@ -61,6 +61,24 @@ try {
   check(solana);
   npm("ci");
   for (const suffix of ["mjs", "cjs"]) run(["consumer." + suffix]);
+
+  // These entry points describe the adapter boundary without loading vendor declaration trees.
+  const adapterTypes = `
+    import type { AptosOptions } from "x402-typescript/aptos";
+    import type { KeetaOptions } from "x402-typescript/keeta";
+    import type { StarknetOptions } from "x402-typescript/starknet";
+    import type { TronRpcOptions } from "x402-typescript/tron";
+    export type Options = [AptosOptions, KeetaOptions, StarknetOptions, TronRpcOptions];
+    // @ts-expect-error A wallet needs a signer in addition to its address.
+    const signer: AptosOptions["signer"] = { address: "0x1" };
+    // @ts-expect-error A network name alone cannot transport a payment.
+    const client: KeetaOptions["client"] = { network: "keeta:1" };
+  `;
+  npm("install", "viem");
+  for (const suffix of ["mts", "cts"]) writeFileSync(join(cwd, "adapters." + suffix), adapterTypes);
+  run([join(root, "node_modules/typescript/bin/tsc"), "--module", "NodeNext", "--target", "ES2022", "--strict",
+    "--exactOptionalPropertyTypes", "--noUncheckedIndexedAccess", "--skipLibCheck", "false", "--noEmit",
+    "--typeRoots", join(root, "node_modules/@types"), "--types", "node", "adapters.mts", "adapters.cts"]);
 } finally {
   rmSync(cwd, { recursive: true, force: true });
 }

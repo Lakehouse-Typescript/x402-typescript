@@ -72,7 +72,7 @@ function timeout(value: unknown): boolean {
  */
 function completionWindow(terms: JsonObject): boolean {
   const seconds = terms.maxTimeoutSeconds;
-  return timeout(seconds) || (String(terms.network).startsWith("cloudflare:") && !seconds) ||
+  return timeout(seconds) || (String(terms.network).startsWith("cloudflare:") && (seconds === undefined || seconds === 0)) ||
     (terms.scheme === "batch-settlement" && seconds === 0);
 }
 

@@ -39,8 +39,19 @@ export function terms(req: PaymentRequirements, network: Network, minMargin: num
   if (BigInt(feePayer) === anyCaller) return fail("invalid_payment_requirements");
   return { chain, feePayer, asset: address(req.asset), recipient: address(req.payTo), value: amount(req.amount) };
 }
+export interface StarknetTypedData {
+  types: Record<string, readonly { name: string; type: string }[]>;
+  primaryType: string;
+  domain: object;
+  message: object;
+}
+export interface StarknetCall {
+  contractAddress: string;
+  entrypoint: string;
+  calldata?: readonly unknown[] | Record<string, unknown> | undefined;
+}
 export function typed(chain: string, caller: string, nonce: bigint, after: bigint, before: bigint,
-  asset: string, recipient: string, value: bigint) {
+  asset: string, recipient: string, value: bigint): StarknetTypedData {
   return outsideExecution.getTypedData(chain, { caller, execute_after: after.toString(), execute_before: before.toString() },
     "0x" + nonce.toString(16), [{ contractAddress: asset, entrypoint: "transfer",
       calldata: [recipient, (value & ((1n << 128n) - 1n)).toString(), (value >> 128n).toString()] }], "2");
@@ -69,8 +80,9 @@ export function parseOutside(value: unknown, chain: string) {
   if (canonical(value.types) !== canonical(canonicalData.types)) return fail("invalid_payload");
   return { caller, nonce, after, before, asset, recipient, quantity, data: canonicalData };
 }
-export function messageHash(data: ReturnType<typeof typed>, account: string): string {
-  try { return typedData.getMessageHash(data, account); } catch { return fail("invalid_payload"); }
+const messages: { getMessageHash(data: StarknetTypedData, account: string): string } = typedData;
+export function messageHash(data: StarknetTypedData, account: string): string {
+  try { return messages.getMessageHash(data, account); } catch { return fail("invalid_payload"); }
 }
 export interface StarknetSigner {
   address: string;
@@ -88,7 +100,7 @@ export function signature(value: unknown): string[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 32) return fail("invalid_payload");
   return value.map((item: unknown) => "0x" + felt(item).toString(16));
 }
-export function execution(account: string, outside: ReturnType<typeof parseOutside>, sig: string[]) {
+export function execution(account: string, outside: ReturnType<typeof parseOutside>, sig: string[]): StarknetCall {
   return outsideExecution.buildExecuteFromOutsideCall({
     signerAddress: account, version: "2", signature: sig as never,
     outsideExecution: { caller: outside.caller, nonce: outside.nonce.toString(), execute_after: outside.after.toString(),

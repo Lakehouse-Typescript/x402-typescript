@@ -41,8 +41,23 @@ export interface TronTransport {
   receipt(id: string): Promise<TronReceipt | undefined>;
 }
 
+interface TronNode {
+  request(path: string, body: object, method: "post"): Promise<unknown>;
+}
+
+/** The node, builder and broadcast operations used by this transport. */
+export interface TronWebClient {
+  fullNode: TronNode;
+  solidityNode: TronNode;
+  transactionBuilder: {
+    triggerSmartContract(contract: string, selector: string, options: {
+      txLocal: true; feeLimit: number; rawParameter: string;
+    }, parameters: [], owner: string): Promise<{ transaction?: object; result?: { result?: boolean } }>;
+  };
+  trx: { sendRawTransaction(transaction: object): Promise<unknown> };
+}
 export interface TronRpcOptions {
-  tronWeb: TronWeb;
+  tronWeb: TronWebClient;
   jsonRpcUrl: string;
   signer: TronSigner;
   feeLimit: number;
@@ -59,7 +74,8 @@ const refused = new Set(["SIGERROR", "CONTRACT_VALIDATE_ERROR", "CONTRACT_EXE_ER
 export class TronRpc implements TronTransport {
   private readonly owner: string;
   private readonly timeout: number;
-  constructor(private readonly options: TronRpcOptions) {
+  constructor(options: TronRpcOptions);
+  constructor(private readonly options: Omit<TronRpcOptions, "tronWeb"> & { tronWeb: TronWeb }) {
     this.owner = tronHex(options.signer.address);
     this.timeout = options.timeoutMs ?? 15_000;
     if (!Number.isSafeInteger(options.feeLimit) || options.feeLimit < 1 || !Number.isSafeInteger(this.timeout) ||

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   LegacyNetworks, MechanismRegistry, PaymentClient, PaymentError, PaymentFacilitator, ResourceServer,
-  canonical, equalRequirements, parsePayment, parseRequired, spendLimits, toLegacyRequired,
+  canonical, equalRequirements, parsePayment, parseRequired, parseRequirements, spendLimits, toLegacyRequired,
 } from "x402-typescript/core";
 import { facilitatorHandler, HttpFacilitator, paymentHandler, wrapFetch } from "x402-typescript/http";
 import { mcpTool, wrapMcpClient } from "x402-typescript/mcp";
@@ -117,4 +117,16 @@ test("MCP tool and A2A task complete their payment cycles", async () => {
   const task = await a2aClient(client, send)({ role: "user", parts: [{ kind: "text", text: "report" }] });
   assert.equal(task.status.state, "completed");
   assert.equal(readA2aReceipts(task)[0].success, true);
+});
+
+test("completion windows accept only the documented zero and omission cases", () => {
+  const cloud = { ...terms, network: "cloudflare:402", asset: "USD" };
+  const { maxTimeoutSeconds, ...omitted } = cloud;
+  assert.equal(parseRequirements(omitted).maxTimeoutSeconds, undefined);
+  assert.equal(parseRequirements({ ...cloud, maxTimeoutSeconds: 0 }).maxTimeoutSeconds, 0);
+  assert.equal(parseRequirements(terms).maxTimeoutSeconds, maxTimeoutSeconds);
+  assert.throws(() => parseRequirements({ ...terms, maxTimeoutSeconds: 0 }), PaymentError);
+  for (const value of [false, "", null, NaN, Infinity, -1, 0.1, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseRequirements({ ...cloud, maxTimeoutSeconds: value }), PaymentError);
+  }
 });
