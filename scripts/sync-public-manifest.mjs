@@ -134,11 +134,13 @@ const generatedManifest = {
   engines: { node: ">=22.12.0" },
   publishConfig: { access: "public" },
   devDependencies: normalizeRangeMap(packageManifest.devDependencies),
-  dependencies: Object.fromEntries([...runtimeDependencies].sort(([a], [b]) => a.localeCompare(b))
+  peerDependenciesMeta: Object.fromEntries([...runtimeDependencies.keys()].sort().map(name => [name, { optional: true }])),
+  peerDependencies: Object.fromEntries([...runtimeDependencies].sort(([a], [b]) => a.localeCompare(b))
     .map(([name, range]) => [name, formatRange(range)])),
   ...(Object.keys(optionalDependencies).length ? { optionalDependencies } : {}),
 };
 delete generatedManifest.private;
+delete generatedManifest.dependencies;
 
 const check = process.argv.includes("--check");
 if (check) {
@@ -158,5 +160,5 @@ if (check) {
     writeFileSync(join(workspace.path, "package.json"), `${JSON.stringify(expected, null, 2)}\n`);
   }
   writeFileSync(packagePath, `${JSON.stringify(generatedManifest, null, 2)}\n`);
-  console.log(`Updated one public package with ${Object.keys(exports).length} subpaths and ${runtimeDependencies.size} runtime dependencies`);
+  console.log(`Updated one public package with ${Object.keys(exports).length} subpaths and ${runtimeDependencies.size} optional integration peers`);
 }

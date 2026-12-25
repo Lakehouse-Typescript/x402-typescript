@@ -9,6 +9,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "prepack": "npm run build",
     "sync:package": "node scripts/sync-public-manifest.mjs",
     "build": "node scripts/build.mjs",
     "check": "npm run sync:package -- --check && npm run build && node --test --test-concurrency=2 test/*.test.mjs",
@@ -19,12 +20,16 @@
   "devDependencies": {
     "@types/node": ">=22.0.0",
     "esbuild": ">=0.25.0",
-    "typescript": ">=5.9.0"
-  },
-  "optionalDependencies": {
+    "typescript": ">=5.9.0",
     "utf-8-validate": ">=5.0.10"
   },
-  "description": "A TypeScript implementation of the x402 payment protocol",
+  "description": "Send and accept HTTP payments in TypeScript using the x402 protocol.",
+  "keywords": [
+    "x402",
+    "payments",
+    "http",
+    "typescript"
+  ],
   "license": "Apache-2.0",
   "homepage": "https://github.com/Lakehouse-Typescript/x402-typescript#readme",
   "repository": {
@@ -433,7 +438,108 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {
+  "peerDependenciesMeta": {
+    "@aptos-labs/ts-sdk": {
+      "optional": true
+    },
+    "@canton-network/core-ledger-proto": {
+      "optional": true
+    },
+    "@concordium/web-sdk": {
+      "optional": true
+    },
+    "@emurgo/cardano-serialization-lib-nodejs": {
+      "optional": true
+    },
+    "@grpc/grpc-js": {
+      "optional": true
+    },
+    "@harmoniclabs/plutus-data": {
+      "optional": true
+    },
+    "@harmoniclabs/uplc": {
+      "optional": true
+    },
+    "@hiero-ledger/proto": {
+      "optional": true
+    },
+    "@hiero-ledger/sdk": {
+      "optional": true
+    },
+    "@keetanetwork/keetanet-client": {
+      "optional": true
+    },
+    "@mysten/sui": {
+      "optional": true
+    },
+    "@near-js/crypto": {
+      "optional": true
+    },
+    "@near-js/transactions": {
+      "optional": true
+    },
+    "@near-js/utils": {
+      "optional": true
+    },
+    "@noble/curves": {
+      "optional": true
+    },
+    "@noble/hashes": {
+      "optional": true
+    },
+    "@protobuf-ts/grpc-transport": {
+      "optional": true
+    },
+    "@solana/web3.js": {
+      "optional": true
+    },
+    "@stellar/stellar-sdk": {
+      "optional": true
+    },
+    "@ton/core": {
+      "optional": true
+    },
+    "@ton/crypto": {
+      "optional": true
+    },
+    "@ton/ton": {
+      "optional": true
+    },
+    "ajv": {
+      "optional": true
+    },
+    "algosdk": {
+      "optional": true
+    },
+    "bs58": {
+      "optional": true
+    },
+    "casper-js-sdk": {
+      "optional": true
+    },
+    "cbor-x": {
+      "optional": true
+    },
+    "lz-string": {
+      "optional": true
+    },
+    "starknet": {
+      "optional": true
+    },
+    "tronweb": {
+      "optional": true
+    },
+    "tweetnacl": {
+      "optional": true
+    },
+    "viem": {
+      "optional": true
+    },
+    "xrpl": {
+      "optional": true
+    }
+  },
+  "peerDependencies": {
     "@aptos-labs/ts-sdk": ">=8.0.2",
     "@canton-network/core-ledger-proto": ">=1.21.0",
     "@concordium/web-sdk": ">=12.1.1",

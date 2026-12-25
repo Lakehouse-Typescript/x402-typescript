@@ -1,5 +1,7 @@
 # x402-typescript
 
+Node.js 22.12.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
+
 An independent TypeScript implementation of the x402 payment protocol. One npm package provides payment clients, resource servers, facilitators, transport adapters, extensions, and network integrations through focused subpath imports.
 
 ## Getting started
@@ -12,9 +14,18 @@ npm install x402-typescript
 
 The package includes ESM, CommonJS, and TypeScript declarations. Import only the modules your application uses, such as `x402-typescript/core`, `x402-typescript/http`, and `x402-typescript/evm`.
 
+Choose the [SDKs for your integrations](docs/integration-install.md). The examples below use EVM payments.
+
+```sh
+npm install viem
+```
+
 ## Charge for an endpoint
 
 This server asks for 0.001 USDC on Base Sepolia before it answers. The facilitator checks and submits the payment, so the server needs no keys.
+Replace `0xYourAddress` with your receiving address on Base Sepolia. Save
+the server as `weather.mts`, run `node --experimental-strip-types weather.mts`,
+and keep that terminal open. Stop the server with Ctrl+C.
 
 ```ts
 import { createServer } from "node:http";
@@ -40,12 +51,19 @@ const handler = paymentHandler(payments, (request) => ({
   }],
 }), () => Response.json({ weather: "sunny" }));
 
-createServer(nodeRoute(handler, "http://127.0.0.1:3000")).listen(3000);
+createServer(nodeRoute(handler, "http://127.0.0.1:3000")).listen(3000, "127.0.0.1");
 ```
 
 Return `undefined` from the route function to serve a request for free. The handler runs after the payment is verified. The payment settles only when the handler answers with a status below 400.
 
 ## Pay for a request
+
+In a second terminal, run `npm install viem`. Use a dedicated Base Sepolia
+test account funded with test USDC and set `CLIENT_KEY` through your local
+secret manager. Save the example as `client.mts`. Running
+`node --experimental-strip-types client.mts` authorizes a testnet payment.
+To inspect the challenge alone, run `curl -i http://127.0.0.1:3000/weather`
+and look for HTTP 402.
 
 `wrapFetch` answers a payment challenge and repeats the request. The policy decides what the client may spend, and a payment outside the limits is never signed.
 
@@ -114,3 +132,6 @@ The implementation follows the [pinned x402 specifications](https://github.com/x
 Tests use deterministic fixtures and simulated network transports. Production acceptance also needs funded accounts, deployed contracts where applicable, and trusted network endpoints.
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+[lh-pkg]: https://www.npmjs.com/package/x402-typescript
+[lh-hub]: https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs

@@ -1,0 +1,31 @@
+# Integration SDKs
+
+Install `x402-typescript` first, then add the SDKs for each subpath you import. The core, HTTP, storage, MCP, A2A and NEAR Intents entry points work with the base install.
+
+| Subpath | Additional packages |
+| --- | --- |
+| `algorand` | `npm install algosdk` |
+| `aptos` | `npm install @aptos-labs/ts-sdk @noble/hashes` |
+| `atto` | `npm install @noble/hashes` |
+| `auth-capture-evm` | `npm install viem` |
+| `batch-evm` | `npm install viem` |
+| `canton` | `npm install @canton-network/core-ledger-proto @grpc/grpc-js @protobuf-ts/grpc-transport` |
+| `cardano` | `npm install @emurgo/cardano-serialization-lib-nodejs @harmoniclabs/plutus-data @harmoniclabs/uplc cbor-x lz-string` |
+| `casper` | `npm install @noble/curves @noble/hashes casper-js-sdk` |
+| `clearing` | `npm install viem` |
+| `cloudflare` | `npm install ajv bs58 tweetnacl viem` |
+| `concordium` | `npm install @concordium/web-sdk` |
+| `evm` | `npm install viem` |
+| `extensions` | `npm install ajv bs58 tweetnacl viem` |
+| `hedera` | `npm install @hiero-ledger/proto @hiero-ledger/sdk viem` |
+| `keeta` | `npm install @keetanetwork/keetanet-client` |
+| `lnbtc` | `npm install @noble/curves` |
+| `near` | `npm install @near-js/crypto @near-js/transactions @near-js/utils` |
+| `solana` | `npm install @solana/web3.js@1 bs58 tweetnacl` |
+| `solana-channels` | `npm install @solana/web3.js@1 bs58 tweetnacl` |
+| `starknet` | `npm install starknet` |
+| `stellar` | `npm install @stellar/stellar-sdk` |
+| `sui` | `npm install @mysten/sui` |
+| `ton` | `npm install @ton/core @ton/crypto @ton/ton` |
+| `tron` | `npm install tronweb viem` |
+| `xrpl` | `npm install xrpl` |

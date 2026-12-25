@@ -49,7 +49,14 @@ test("ES module and CommonJS consumers compile under every module setting", () =
 
 test("web3.js stays below the versions that lack the calls the Solana modules make", () => {
   // Version 3 has no synchronous `PublicKey.findProgramAddressSync`, so the modules fail on import. The lockfile hides that here.
-  assert.match(manifest.dependencies["@solana/web3.js"], / <2\.0\.0$/);
+  assert.match(manifest.peerDependencies["@solana/web3.js"], / <2\.0\.0$/);
+});
+
+test("the core installs independently of network SDKs", () => {
+  assert.deepEqual(Object.keys(manifest.dependencies ?? {}), []);
+  for (const name of Object.keys(manifest.peerDependencies)) {
+    assert.equal(manifest.peerDependenciesMeta[name]?.optional, true, name);
+  }
 });
 
 test("every subpath has declarations in the format of the code they describe", () => {
