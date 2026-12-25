@@ -4,6 +4,8 @@ import { privateKeyToAccount } from "viem/accounts";
 import { createPublicClient, createWalletClient, custom, encodeAbiParameters, encodeEventTopics, encodeFunctionData, fallback, http, keccak256, maxUint256, parseAbi, parseTransaction, toHex, verifyTypedData } from "viem";
 import { mainnet } from "viem/chains";
 import { MemorySettlementStore, PaymentClient, PaymentFacilitator, ResourceServer, proofBinding, randomHex } from "x402-typescript/core";
+import { encodeHeader, paymentHandler, readSettlement } from "x402-typescript/http";
+import { MemoryIdempotencyStore, paymentIdentifier, validateIdentifier, withPaymentIdempotency } from "x402-typescript/extensions/identifier";
 import { evmMechanism, evmProofNetwork, permit2, viemSigner, viemTransport } from "x402-typescript/evm";
 
 const account = privateKeyToAccount("0x" + "11".repeat(32));
@@ -30,6 +32,26 @@ function transport(patch = {}) {
 const facilitatorFor = (options) => new PaymentFacilitator().register(evmMechanism({ network, now: () => now, ...options }), [network]);
 const pay = (req, options = {}, challenge = required(req)) => new PaymentClient({ policy: () => true })
   .register(evmMechanism({ network, scheme: req.scheme, now: () => now, signer: viemSigner(account), ...options })).create(challenge);
+
+test("oversized paid replies stay final when the provider still reports an unused authorization", async () => {
+  const rpc = transport(), facilitator = facilitatorFor({ transport: rpc });
+  const server = new ResourceServer(facilitator).register(evmMechanism({ network, now: () => now })).useExtension(validateIdentifier);
+  const challenge = { ...required(base), extensions: { "payment-identifier": paymentIdentifier(true) } };
+  const signed = { ...await pay(base), extensions: { "payment-identifier": { info: { required: true, id: "pay_0123456789abcdef" } } } };
+  let calls = 0;
+  const handler = withPaymentIdempotency(paymentHandler(server, () => challenge, () => {
+    calls++;
+    return new Response(new Uint8Array(1025));
+  }), { maxBytes: 1024, scope: () => "merchant", store: new MemoryIdempotencyStore() });
+  const send = () => handler(new Request(challenge.resource.url, { headers: { "payment-signature": encodeHeader(signed) } }));
+  const first = await send();
+  assert.equal(first.status, 200);
+  assert.equal(readSettlement(first).success, true);
+  assert.equal((await first.arrayBuffer()).byteLength, 1025);
+  assert.deepEqual([(await send()).status, (await send()).status], [409, 409]);
+  assert.equal(calls, 1);
+  assert.equal(rpc.calls.length, 1);
+});
 
 test("a cancelled or replaced settlement transaction is not a payment", async () => {
   const hash = "0x" + "01".repeat(32), other = "0x" + "02".repeat(32), zero32 = "0x" + "00".repeat(32);

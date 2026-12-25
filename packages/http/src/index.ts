@@ -1,3 +1,4 @@
+export type { HttpConcurrencyOptions } from "./concurrency.js";
 export * from "./wire.js";
 export * from "./binding.js";
 export * from "./client.js";

@@ -42,6 +42,20 @@ const facilitator = new PaymentFacilitator({
 
 A facilitator can process extensions after a successful verification or settlement. `advertiseExtension("bazaar", (payment) => catalog.ingest(payment))` lists paid resources in a `DiscoveryCatalog`. The catalog refuses schemas that would take too long to check, such as those with more than 1,000 nested objects or with regular expressions. Outcomes return to the resource server in the `EXTENSION-RESPONSES` header, reach the `onExtensionResponses` option of `ResourceServer`, and are never sent to the buyer.
 
+## HTTP concurrency
+
+`wrapFetch` and `HttpFacilitator` send requests immediately by default. To limit simultaneous requests, reuse one instance of each and set a limit for each origin. Measure throughput and tail latency with your own RPC and confirmation times to choose a value.
+
+```ts
+const limits = { maxConcurrency: 24, maxQueueSize: 1000 };
+const fetchPaid = wrapFetch(client, limits);
+const facilitator = new HttpFacilitator(facilitatorUrl, limits);
+```
+
+Each instance queues requests in arrival order. With `maxConcurrency` set, up to 1,000 requests per origin can wait by default. A full queue rejects the next call with `http_queue_full`. Set `maxQueueSize: 0` for immediate backpressure. Aborting a waiting request frees its place.
+
+`wrapFetch` releases a slot when the fetch returns headers, so the caller can stream the body. Each challenge and paid retry gets its own turn. `HttpFacilitator` holds the slot through the JSON body and counts time in the queue toward `timeoutMs`.
+
 ## HTTP header size
 
 Payment challenges travel in the `PAYMENT-REQUIRED` header. Keep the encoded header below 8,190 bytes, since common proxies reject larger ones and Node.js clients refuse responses with more than 16 KB of headers. Offer fewer payment options or shorten extension schemas when a challenge grows beyond that.
@@ -62,7 +76,13 @@ With the `upfront` flow the buyer is charged before the handler runs. If the han
 
 A paid request does not follow redirects, because the payment was made for one address. `wrapFetch` returns the redirect response to the caller.
 
-With payment identifiers, only successful responses and charged ones are kept for replay. A response above `maxBytes` still reaches its buyer, and a later request with the same identifier is refused.
+## Payment identifiers
+
+Import `withPaymentIdempotency` and `MemoryIdempotencyStore` from `x402-typescript/extensions/identifier`. Wrap the paid handler and scope each identifier to a trusted merchant or authenticated account. Include headers that affect the result in the `headers` option.
+
+For an identical request, a successful or charged response up to and including `maxBytes` (8 MiB by default) replays with its headers. A larger response streams to its first buyer. The store keeps a completion marker, so simultaneous and later repeats receive HTTP 409 with `idempotency_response_too_large` until expiry. If a charged stream fails during capture, the buyer keeps the receipt and repeats receive HTTP 409 with `idempotency_response_unavailable`. A changed request under the same identifier receives HTTP 409 with `idempotency_conflict`. A request body above the same limit receives HTTP 413.
+
+Payment challenges and unpaid errors allow another attempt. The memory store holds up to 10,000 identifiers in one process by default. Each completed entry expires five minutes after completion. Pending operations keep their place until they finish. At capacity, existing identifiers still work and new ones receive HTTP 503 with `Retry-After`. For retries across processes or restarts, use a shared durable `IdempotencyStore`.
 
 ## EVM
 

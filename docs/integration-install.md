@@ -1,6 +1,8 @@
 # Integration SDKs
 
-Install `x402-typescript` first, then add the SDKs for each subpath you import. The core, HTTP, storage, MCP, A2A and NEAR Intents entry points work with the base install.
+Install `x402-typescript` first, then add the SDKs for each subpath you import. The base install includes core, HTTP, storage, MCP, A2A, NEAR Intents and `x402-typescript/extensions/identifier`. The full `extensions` entry point uses the additional packages listed below.
+
+Both Solana entry points use the v1 `PublicKey` API. Install `@solana/web3.js@1` alongside `bs58` and `tweetnacl` to get the supported SDK family.
 
 | Subpath | Additional packages |
 | --- | --- |

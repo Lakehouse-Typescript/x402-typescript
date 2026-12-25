@@ -1,5 +1,6 @@
 import { PaymentClient, PaymentError, isNearIntents, isObject, matchesNearIntents, parseLegacySettlement, parseRequired, parseSettlement } from "@x402-typescript/core";
 import type { PaymentMessage, RequiredMessage, Settlement } from "@x402-typescript/core";
+import { requestScheduler, type HttpConcurrencyOptions } from "./concurrency.js";
 import { decodeHeader, encodeHeader, readJson } from "./wire.js";
 import { verifyHttpChallenge } from "./binding.js";
 
@@ -59,7 +60,7 @@ function payableRequest(request: Request, response: Response): Request {
   return new Request(response.url, request);
 }
 
-export interface FetchOptions {
+export interface FetchOptions extends HttpConcurrencyOptions {
   fetch?: typeof globalThis.fetch;
   signRequest?: (request: Request, payment: PaymentMessage) => Request | Promise<Request>;
   onSettlement?: (settlement: Settlement) => void | Promise<void>;
@@ -69,10 +70,12 @@ export interface FetchOptions {
 
 export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): typeof globalThis.fetch {
   const fetcher = options.fetch ?? globalThis.fetch;
+  const schedule = requestScheduler(options);
+  const send = (request: Request) => schedule ? schedule(request.url, request.signal, () => fetcher(request)) : fetcher(request);
   return async (input, init) => {
     const request = new Request(input, init);
     const original = request.clone();
-    const response = await fetcher(request);
+    const response = await send(request);
     if (response.status !== 402) return response;
     const required = await findRequired(response);
     if (!required) return response;
@@ -90,7 +93,7 @@ export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): ty
       // A redirect is returned to the caller. Following it would send the payment elsewhere, and failing would lose the receipt.
       let outgoingRequest = new Request(retry.clone(), { headers: outgoing, redirect: "manual" });
       if (options.signRequest) outgoingRequest = await options.signRequest(outgoingRequest, payment);
-      const paid = await fetcher(outgoingRequest);
+      const paid = await send(outgoingRequest);
       if (step === 0 && paid.status === 402 && payment.x402Version === 2 &&
           payment.payload.type === "quote" && isNearIntents(payment.accepted)) {
         const quotePayment = payment;

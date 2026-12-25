@@ -7,12 +7,13 @@ import type {
   FacilitatorPort, HttpRequestEvidence, LegacyPaymentPayload, PaymentPayload, PaymentRequirements, ResourceInfo,
   JsonObject, Network, Settlement, SettlementOptions, Supported, SupportedKind, VerifyResult,
 } from "@x402-typescript/core";
+import { requestScheduler, type HttpConcurrencyOptions } from "./concurrency.js";
 import { decodeHeader, encodeHeader, jsonResponse, readJson } from "./wire.js";
 
 const extensionResponsesHeader = "extension-responses";
 const facilitatorBodyLimit = 1_048_576;
 
-export interface FacilitatorHttpOptions {
+export interface FacilitatorHttpOptions extends HttpConcurrencyOptions {
   fetch?: typeof globalThis.fetch;
   headers?: () => HeadersInit | Promise<HeadersInit>;
   /** How long to wait for an answer. The default of 120 seconds leaves time for on-chain confirmation. */
@@ -24,6 +25,7 @@ export class HttpFacilitator implements FacilitatorPort {
   private readonly base: string;
   private readonly fetcher: typeof globalThis.fetch;
   private readonly networks: LegacyNetworks;
+  private readonly schedule: ReturnType<typeof requestScheduler>;
 
   constructor(baseUrl: string, private readonly options: FacilitatorHttpOptions = {}) {
     const url = new URL(baseUrl);
@@ -31,21 +33,30 @@ export class HttpFacilitator implements FacilitatorPort {
       throw new PaymentError("invalid_facilitator_url");
     }
     this.base = url.href.replace(/\/$/, "");
+    this.schedule = requestScheduler(options);
     this.fetcher = options.fetch ?? globalThis.fetch;
     this.networks = options.legacyNetworks ?? new LegacyNetworks();
   }
 
   private async request(path: string, body?: unknown, outcome?: "isValid" | "success"): Promise<unknown> {
+    const signal = AbortSignal.timeout(this.options.timeoutMs ?? 120_000);
+    const send = () => this.send(path, signal, body, outcome);
+    return this.schedule ? this.schedule(this.base, signal, send) : send();
+  }
+
+  private async send(path: string, signal: AbortSignal, body?: unknown, outcome?: "isValid" | "success"): Promise<unknown> {
     const headers = new Headers(await this.options.headers?.());
+    signal.throwIfAborted();
     if (body !== undefined) headers.set("content-type", "application/json");
     const response = await this.fetcher(this.base + path, {
       method: body === undefined ? "GET" : "POST",
       headers,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(this.options.timeoutMs ?? 120_000),
+      signal,
       redirect: "error",
     });
     if (!response.ok) {
+      if (!outcome) void response.body?.cancel().catch(() => {});
       // Some facilitators report a refused payment with an error status. An error status never means success.
       const refusal = outcome ? await readJson(response, facilitatorBodyLimit).catch(() => undefined) : undefined;
       if (!outcome || !isObject(refusal) || refusal[outcome] !== false) {

@@ -333,6 +333,7 @@ test("idempotency keeps only charged or successful answers and never loses a pai
   let calls = 0;
   const large = build(async () => { calls++; await new Promise((r) => setTimeout(r, 20)); return new Response(big(), { headers: receipt }); }, 10);
   const replies = await Promise.all([send(large, 1), send(large, 1)]);
+  replies.sort((a, b) => a.status - b.status);
   assert.deepEqual(replies.map((reply) => reply.status), [200, 409]);
   assert.equal((await replies[0].arrayBuffer()).byteLength, 3000);
   assert.equal(replies[0].headers.get("payment-response"), "e30=");

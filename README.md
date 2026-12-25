@@ -95,6 +95,7 @@ The spend limit applies to each payment. Use a policy function to enforce a budg
 | `x402-typescript/core` | Protocol types, validation, client, resource server, facilitator, and transaction proofs |
 | `x402-typescript/http` | Fetch, Node, Express, Fastify, Hono, and Next.js adapters |
 | `x402-typescript/mcp`, `x402-typescript/a2a` | MCP and A2A payment transports |
+| `x402-typescript/extensions/identifier` | Payment identifiers and HTTP retries with the base install |
 | `x402-typescript/extensions` | Discovery, identifiers, authentication hints, signed offers and receipts, and HTTP signatures |
 | `x402-typescript/storage` | File-backed settlement, proof, and submission coordination |
 | `x402-typescript/evm` | EIP-3009, Permit2, ERC-7710, transaction proofs, and gas sponsorship |
@@ -115,6 +116,13 @@ The spend limit applies to each payment. Use a policy function to enforce a budg
 | `x402-typescript/cloudflare` | Credit-backed batch payments with signed HTTP requests |
 
 The build produces ESM, CommonJS, and TypeScript declarations for every public subpath. To work on the repository, run `npm ci`, `npm run check`, and `npm run verify:exports`.
+
+For a clean local install check, run `npm run verify:consumer`. It packs the project, compiles ESM and CommonJS consumers, and exercises Solana address derivation with fresh and locked dependencies.
+
+After building, run either benchmark locally.
+
+- `node scripts/benchmark-idempotency.mjs` measures lookup throughput and p99 latency at 100 to 100,000 identifiers.
+- `node scripts/benchmark-http.mjs` compares unrestricted and limited HTTP concurrency with 96 simultaneous orders, local EVM signatures, and simulated settlement.
 
 ## Run your own facilitator
 

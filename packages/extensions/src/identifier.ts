@@ -49,10 +49,15 @@ export interface IdempotencyStore {
   run<T>(scope: string, id: string, fingerprint: string, operation: () => Promise<T>): Promise<T>;
 }
 
-interface Entry { fingerprint: string; result: Promise<unknown>; expires: number }
+interface Entry { fingerprint: string; result: Promise<unknown> }
+interface Expiry { key: string; at: number; next?: Expiry }
 
 export class MemoryIdempotencyStore implements IdempotencyStore {
   private readonly entries = new Map<string, Entry>();
+  // With one TTL and a monotonic clock, completions are already in expiry order.
+  private first: Expiry | undefined;
+  private last: Expiry | undefined;
+
   constructor(private readonly ttlMs = 300_000, private readonly capacity = 10_000) {
     if (!Number.isSafeInteger(ttlMs) || ttlMs <= 0 || !Number.isSafeInteger(capacity) || capacity <= 0) {
       throw new PaymentError("invalid_idempotency_configuration");
@@ -60,9 +65,13 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
   }
   async run<T>(scope: string, id: string, fingerprint: string, operation: () => Promise<T>): Promise<T> {
     if (!scope || !validPaymentId(id) || !fingerprint) throw new PaymentError("invalid_payment_identifier");
-    const key = canonical([scope, id]);
-    const now = Date.now();
-    for (const [name, entry] of this.entries) if (entry.expires <= now) this.entries.delete(name);
+    const key = scope + ":" + id; // A valid id never contains a colon.
+    const now = performance.now();
+    while (this.first && this.first.at <= now) {
+      this.entries.delete(this.first.key);
+      this.first = this.first.next;
+    }
+    if (!this.first) this.last = undefined;
     const existing = this.entries.get(key);
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw new PaymentError("idempotency_conflict");
@@ -70,9 +79,13 @@ export class MemoryIdempotencyStore implements IdempotencyStore {
     }
     if (this.entries.size >= this.capacity) throw new PaymentError("idempotency_capacity_exceeded");
     const result = Promise.resolve().then(operation);
-    const entry: Entry = { fingerprint, result, expires: Infinity };
-    this.entries.set(key, entry);
-    void result.then(() => { entry.expires = Date.now() + this.ttlMs; }, () => { this.entries.delete(key); });
+    this.entries.set(key, { fingerprint, result });
+    void result.then(() => {
+      const expiry = { key, at: performance.now() + this.ttlMs };
+      if (this.last) this.last.next = expiry;
+      else this.first = expiry;
+      this.last = expiry;
+    }, () => { this.entries.delete(key); });
     return result;
   }
 }
@@ -84,7 +97,7 @@ export interface IdempotentHttpOptions {
   maxBytes?: number;
 }
 
-async function boundedBody(body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+async function boundedBody(body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
   if (!body) return new Uint8Array();
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -94,7 +107,11 @@ async function boundedBody(body: ReadableStream<Uint8Array> | null, limit: numbe
       const chunk = await reader.read();
       if (chunk.done) break;
       size += chunk.value.length;
-      if (size > limit) { void reader.cancel(); throw new PaymentError("request_too_large"); }
+      if (size > limit) {
+        // A tee waits for both branches to cancel. The buyer still needs the other one.
+        void reader.cancel().catch(() => {});
+        return undefined;
+      }
       chunks.push(chunk.value);
     }
   } finally { reader.releaseLock(); }
@@ -106,13 +123,16 @@ async function boundedBody(body: ReadableStream<Uint8Array> | null, limit: numbe
 
 interface CapturedResponse { bytes: Uint8Array<ArrayBuffer>; status: number; statusText: string; headers: [string, string][] }
 
+type StoredResponse = CapturedResponse | { refusal: "idempotency_response_too_large" | "idempotency_response_unavailable" };
+
 const refusals: Readonly<Record<string, number>> = {
-  idempotency_conflict: 409, idempotency_response_too_large: 409, request_too_large: 413, idempotency_capacity_exceeded: 503,
+  idempotency_conflict: 409, idempotency_response_too_large: 409, idempotency_response_unavailable: 409,
+  request_too_large: 413, idempotency_capacity_exceeded: 503,
 };
 
 /** Carries a response that callers waiting on the same request receive, but that later attempts must not. */
 class UnfinishedResponse extends Error {
-  constructor(readonly response: CapturedResponse) { super("Response is not final"); }
+  constructor(readonly response: StoredResponse) { super("Response is not final"); }
 }
 
 /** Only a success or a charged request is final. Any other answer may change on a later attempt and costs nothing to create. */
@@ -122,51 +142,64 @@ function isFinal(response: Response): boolean {
 
 /**
  * Repeats of a paid request with the same payment identifier receive the first completed response.
- * A response above `maxBytes` goes to its buyer, but is not kept for repeats.
+ * For a final response above `maxBytes`, the buyer receives the stream and repeats receive HTTP 409.
  */
 export function withPaymentIdempotency(
   handler: (request: Request) => Response | Promise<Response>, options: IdempotentHttpOptions,
 ): (request: Request) => Promise<Response> {
   const limit = options.maxBytes ?? 8 * 1024 * 1024;
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new PaymentError("invalid_idempotency_configuration");
+  const names = [...new Set((options.headers ?? []).map((name) => name.toLowerCase()))].sort();
+  if (names.includes("payment-signature") || names.includes("x-payment")) throw new PaymentError("invalid_idempotency_configuration");
   return async (request) => {
     const raw = request.headers.get("payment-signature");
     if (!raw) return handler(request);
-    let payment: PaymentPayload;
+    let payment: PaymentPayload, id: string | undefined;
     try {
       if (raw.length > 131_072) throw new Error();
       payment = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(raw), (c) => c.charCodeAt(0)))) as PaymentPayload;
       if (!isObject(payment) || payment.x402Version !== 2) throw new Error();
-      if (!paymentId(payment)) return handler(request);
+      id = paymentId(payment);
+      if (!id) return handler(request);
     } catch { return Response.json({ error: "invalid_payment_identifier" }, { status: 400 }); }
     try {
-      const id = paymentId(payment)!;
-      const body = await boundedBody(request.clone().body, limit);
-      const names = [...new Set((options.headers ?? []).map((name) => name.toLowerCase()))].sort();
-      if (names.includes("payment-signature") || names.includes("x-payment")) throw new PaymentError("invalid_idempotency_configuration");
+      const body = await boundedBody(request.body ? request.clone().body : null, limit);
+      if (!body) throw new PaymentError("request_too_large");
       const fingerprint = await sha256(new TextEncoder().encode(canonical({
         method: request.method, url: request.url, headers: names.map((name) => [name, request.headers.get(name)]),
         body: await sha256(body), payment,
       })));
-      let oversize: Response | undefined;
-      const cached = await options.store.run(options.scope(request), id, fingerprint, async () => {
-        const response = await handler(request), [kept, sent] = response.body ? response.body.tee() : [null, null];
-        let bytes: Uint8Array<ArrayBuffer>;
-        try { bytes = await boundedBody(kept, limit); }
-        catch (error) {
-          if (!(error instanceof PaymentError)) throw error;
-          oversize = new Response(sent, response);
-          throw new PaymentError("idempotency_response_too_large");
+      // Only the request that runs the handler owns the stream. The store shares just the marker.
+      let original: Response | undefined;
+      const cached = await options.store.run<StoredResponse>(options.scope(request), id, fingerprint, async () => {
+        const response = await handler(request);
+        let bytes: Uint8Array<ArrayBuffer> | undefined;
+        try {
+          bytes = await boundedBody(response.body ? response.clone().body : null, limit);
+        } catch (error) {
+          // A broken response stream cannot undo a charge. Keep its receipt with the first caller.
+          if (!isFinal(response) || !response.headers.has("payment-response")) throw error;
+          original = response;
+          return { refusal: "idempotency_response_unavailable" };
         }
-        void sent?.cancel().catch(() => {});
-        const captured: CapturedResponse = { bytes, status: response.status, statusText: response.statusText, headers: [...response.headers.entries()] };
+        let captured: StoredResponse;
+        if (bytes) {
+          void response.body?.cancel().catch(() => {});
+          captured = { bytes, status: response.status, statusText: response.statusText, headers: [...response.headers.entries()] };
+        } else {
+          original = response;
+          captured = { refusal: "idempotency_response_too_large" };
+        }
         if (!isFinal(response)) throw new UnfinishedResponse(captured);
         return captured;
       }).catch((error: unknown) => {
         if (error instanceof UnfinishedResponse) return error.response;
-        if (oversize) return undefined;
         throw error;
       });
-      if (!cached) return oversize!;
+      if ("refusal" in cached) {
+        if (original) return original;
+        throw new PaymentError(cached.refusal);
+      }
       return new Response([204, 205, 304].includes(cached.status) || request.method === "HEAD" ? null : cached.bytes.slice(), {
         status: cached.status, statusText: cached.statusText, headers: cached.headers,
       });
