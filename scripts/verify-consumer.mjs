@@ -63,6 +63,12 @@ try {
   for (const suffix of ["mjs", "cjs"]) run(["consumer." + suffix]);
 
   // These entry points describe the adapter boundary without loading vendor declaration trees.
+  // Check assignment against the SDKs installed in the workspace. Several SDKs
+  // have unrelated declaration errors. The isolated package check below stays strict.
+  execFileSync(process.execPath, [join(root, "node_modules/typescript/bin/tsc"),
+    "--module", "NodeNext", "--target", "ES2022", "--strict", "--exactOptionalPropertyTypes",
+    "--noUncheckedIndexedAccess", "--noEmit", "--skipLibCheck", "--types", "node",
+    "test/types/sdk-adapters.mts"], { cwd: root, stdio: "inherit" });
   const adapterTypes = `
     import type { AptosOptions } from "x402-typescript/aptos";
     import type { KeetaOptions } from "x402-typescript/keeta";
