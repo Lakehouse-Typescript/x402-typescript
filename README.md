@@ -1,8 +1,10 @@
 # x402-typescript
 
-Node.js 22.12.0+ · [npm][lh-pkg] · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [Ecosystem][lh-hub]
+Node.js 22.12.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
 
 An independent TypeScript implementation of the x402 payment protocol. One npm package provides payment clients, resource servers, facilitators, transport adapters, extensions, and network integrations through focused subpath imports.
+
+[Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [Packages](#packages) · [Guides](#protocol-and-operations) · [License](LICENSE)
 
 ## Getting started
 
