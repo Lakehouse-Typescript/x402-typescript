@@ -1,4 +1,6 @@
+import { isBuiltin } from "node:module";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import ts from "typescript";
 import { dirname, join, relative, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -71,5 +73,40 @@ for (const [subpath, conditions] of Object.entries(publicManifest.exports)) {
     }
   }
 }
+
+// Resolve only the modules reachable from each entry. The file stores and
+// extensions/identifier share workspaces with SDKs they do not import.
+const importsByFile = new Map();
+function integrationImports(entry) {
+  const visited = new Set();
+  const peers = new Map();
+  function visit(file) {
+    if (visited.has(file)) return;
+    visited.add(file);
+    if (!importsByFile.has(file)) {
+      importsByFile.set(file, ts.preProcessFile(readFileSync(file, "utf8"), true, true).importedFiles);
+    }
+    for (const { fileName: specifier } of importsByFile.get(file)) {
+      if (specifier.startsWith(".")) {
+        visit(resolve(dirname(file), specifier));
+      } else if (specifier.startsWith("x402-typescript/")) {
+        const key = "." + specifier.slice("x402-typescript".length);
+        visit(resolve(root, publicManifest.exports[key].import.default));
+      } else if (!isBuiltin(specifier)) {
+        const name = specifier.split("/").slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
+        if (!Object.hasOwn(publicManifest.peerDependencies, name)) throw new Error(`Undeclared SDK import: ${specifier} in ${file}`);
+        if (!peers.has(name)) peers.set(name, new Set());
+        peers.get(name).add(specifier);
+      }
+    }
+  }
+  visit(resolve(root, entry));
+  return Object.fromEntries([...peers].map(([name, paths]) => [name, [...paths].sort()]));
+}
+
+const integrations = Object.fromEntries(Object.entries(publicManifest.exports)
+  .filter(([key]) => key !== ".")
+  .map(([key, entry]) => [key.slice(2), integrationImports(entry.import.default)]));
+writeFileSync(join(outputDirectory, "integrations.json"), JSON.stringify(integrations) + "\n");
 
 console.log(`Assembled ${workspaces.length} shared workspaces behind ${Object.keys(publicManifest.exports).length} public subpaths`);

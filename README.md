@@ -20,7 +20,10 @@ Choose the [SDKs for your integrations](docs/integration-install.md). The exampl
 
 ```sh
 npm install viem
+npx x402-typescript doctor evm
 ```
+
+Pass one or more integration names to `doctor` to check local SDK imports. It prints a single npm command for any missing packages.
 
 ## Charge for an endpoint
 

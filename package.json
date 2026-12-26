@@ -441,6 +441,7 @@
   },
   "files": [
     "dist/",
+    "bin/x402-typescript.mjs",
     "README.md",
     "docs/",
     "LICENSE",
@@ -585,5 +586,8 @@
     "tweetnacl": ">=1.0.3",
     "viem": ">=2.38.0",
     "xrpl": ">=6.0.0"
+  },
+  "bin": {
+    "x402-typescript": "bin/x402-typescript.mjs"
   }
 }
