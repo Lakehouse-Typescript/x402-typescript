@@ -129,7 +129,11 @@ const generatedManifest = {
   module: "./dist/esm/core/index.js",
   types: "./dist/types/core/index.d.ts",
   exports: orderedExports,
-  bin: { "x402-typescript": "bin/x402-typescript.mjs" },
+  bin: {
+    x402: "bin/x402-typescript.mjs",
+    "x402-ts": "bin/x402-typescript.mjs",
+    "x402-typescript": "bin/x402-typescript.mjs",
+  },
   files: ["dist/", "bin/x402-typescript.mjs", "README.md", "docs/", "LICENSE", "NOTICE"],
   sideEffects: false,
   engines: { node: ">=22.12.0" },

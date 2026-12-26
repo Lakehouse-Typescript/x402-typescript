@@ -588,6 +588,8 @@
     "xrpl": ">=6.0.0"
   },
   "bin": {
+    "x402": "bin/x402-typescript.mjs",
+    "x402-ts": "bin/x402-typescript.mjs",
     "x402-typescript": "bin/x402-typescript.mjs"
   }
 }

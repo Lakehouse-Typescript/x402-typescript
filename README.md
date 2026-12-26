@@ -20,8 +20,11 @@ Choose the [SDKs for your integrations](docs/integration-install.md). The exampl
 
 ```sh
 npm install viem
-npx x402-typescript doctor evm
+npx x402 doctor evm
 ```
+
+The installed command is `x402`. Its aliases are `x402-ts` and
+`x402-typescript`. Run `x402 doctor --help` for an example.
 
 Pass one or more integration names to `doctor` to check local SDK imports. It prints a single npm command for any missing packages.
 

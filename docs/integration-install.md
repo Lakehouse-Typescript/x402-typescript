@@ -7,7 +7,7 @@ Install `x402-typescript` first, then add the SDKs for each subpath you import. 
 Run the check in the project where you installed the package. Both short names and full import paths work.
 
 ```sh
-npx x402-typescript doctor evm x402-typescript/solana
+npx x402 doctor evm x402-typescript/solana
 ```
 
 The command resolves SDK imports locally and leaves your installation unchanged. It prints one install command for missing packages. Run that command, then repeat the check. Exit status `0` means the SDK imports resolve, `1` means an import is missing, and `2` indicates a usage error. Test network access and credentials separately.

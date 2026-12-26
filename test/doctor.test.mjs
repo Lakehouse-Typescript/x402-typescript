@@ -48,3 +48,24 @@ test("standalone subpaths only check their own imports", (t) => {
   assert.equal(check("toString").status, 2);
   assert.equal(check().status, 2);
 });
+
+test("help and version work before integration metadata is generated", (t) => {
+  const { root, check } = consumer(t);
+  rmSync(join(root, "dist/integrations.json"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ version: "1.2.3" }));
+  const help = check("--help");
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Usage: x402 doctor/);
+  const version = spawnSync(process.execPath, ["bin/x402-typescript.mjs", "--version"], { cwd: root, encoding: "utf8" });
+  assert.equal(version.status, 0, version.stderr);
+  assert.equal(version.stdout.trim(), "1.2.3");
+});
+
+test("doctor validates the full request before printing results", (t) => {
+  const { check } = consumer(t);
+  const result = check("http", "unknown-integration");
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, "");
+  assert.match(result.stderr, /x402: Unknown integration: unknown-integration/);
+  assert.equal(check("http", "x402-typescript/http").stdout, check("http").stdout);
+});
