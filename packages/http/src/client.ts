@@ -12,6 +12,23 @@ export const headers = {
   legacyResponse: "x-payment-response",
 } as const;
 
+function discardBody(response: Response): void {
+  // A tee may wait for its other branch. Cleanup must never block a retry or change its outcome.
+  void response.body?.cancel().catch(() => {});
+}
+
+/** An undefined result passes the original 402 back to the caller, who still needs its body. */
+async function forRetry<T>(response: Response, read: () => Promise<T>): Promise<T> {
+  let keep = false;
+  try {
+    const result = await read();
+    keep = result === undefined;
+    return result;
+  } finally {
+    if (!keep) discardBody(response);
+  }
+}
+
 /** Reads an x402 challenge, or nothing when the 402 response belongs to another payment system. */
 async function findRequired(response: Response): Promise<RequiredMessage | undefined> {
   const header = response.headers.get(headers.required);
@@ -21,10 +38,14 @@ async function findRequired(response: Response): Promise<RequiredMessage | undef
     return parsed;
   }
   let value: unknown;
-  try { value = await readJson(response.clone(), 1_048_576); }
+  const copy = response.clone();
+  try { value = await readJson(copy, 1_048_576); }
   catch (error) {
     if (error instanceof PaymentError) return undefined;
     throw error;
+  } finally {
+    // A large Content-Length can stop readJson before it opens the stream.
+    if (!copy.bodyUsed) discardBody(copy);
   }
   if (!isObject(value) || value.x402Version === undefined) return undefined;
   if (value.x402Version !== 1) throw new PaymentError("missing_payment_required_header");
@@ -77,7 +98,7 @@ export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): ty
     const original = request.clone();
     const response = await send(request);
     if (response.status !== 402) return response;
-    const required = await findRequired(response);
+    const required = await forRetry(response, () => findRequired(response));
     if (!required) return response;
     const retry = payableRequest(original, response);
     if (required.x402Version === 2) await verifyHttpChallenge(retry, required);
@@ -97,7 +118,7 @@ export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): ty
       if (step === 0 && paid.status === 402 && payment.x402Version === 2 &&
           payment.payload.type === "quote" && isNearIntents(payment.accepted)) {
         const quotePayment = payment;
-        const resolved = await readRequired(paid);
+        const resolved = await forRetry(paid, () => readRequired(paid));
         if (resolved.x402Version !== 2 || resolved.resource.url !== withoutFragment(retry.url)) throw new PaymentError("invalid_resource");
         await verifyHttpChallenge(retry, resolved);
         const quote = resolved.accepts.find((accepted) => accepted.extra?.operationToken &&
@@ -108,7 +129,7 @@ export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): ty
       }
       if (step === 0 && paid.status === 402 && payment.x402Version === 2) {
         const refusal = await findRequired(paid).catch(() => undefined);
-        const corrected = refusal && await client.correct(payment, refusal, bindings);
+        const corrected = refusal && await forRetry(paid, () => client.correct(payment, refusal, bindings));
         if (corrected) {
           payment = corrected;
           continue;

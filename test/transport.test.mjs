@@ -118,6 +118,44 @@ test("fetch returns 402 responses that are not x402 challenges untouched", async
   await assert.rejects(wrapFetch(client, { fetch: async () => Response.json({ x402Version: 2, accepts: [] }, { status: 402 }) })(url), /missing_payment_required_header/);
 });
 
+test("fetch releases the challenge before the paid retry without waiting for cancellation", { timeout: 5_000 }, async () => {
+  const { client } = setup();
+  const cleanup = Promise.withResolvers();
+  let released = false;
+  const challenge = new Response(new ReadableStream({
+    cancel() { released = true; return cleanup.promise; },
+  }), { status: 402, headers: { "payment-required": encodeHeader(requiredFor(url)) } });
+  const pay = wrapFetch(client, { fetch: async (request) => {
+    if (!request.headers.has("payment-signature")) return challenge;
+    assert.equal(released, true, "the previous response still holds the connection");
+    return new Response("report");
+  } });
+  try { assert.equal(await (await pay(url)).text(), "report"); }
+  finally { cleanup.resolve(); }
+});
+
+test("fetch discards an invalid challenge and preserves the original error if cleanup fails", async () => {
+  const { client } = setup();
+  const challenge = new Response(new ReadableStream({
+    cancel() { throw new Error("stream closed"); },
+  }), { status: 402, headers: { "payment-required": "%%%" } });
+  await assert.rejects(wrapFetch(client, { fetch: async () => challenge })(url), { code: "invalid_header" });
+  assert.equal(challenge.bodyUsed, true);
+});
+
+test("an oversized foreign 402 leaves only the caller's stream open", { timeout: 5_000 }, async () => {
+  const { client } = setup();
+  let cancelled = false;
+  const foreign = new Response(new ReadableStream({
+    cancel() { cancelled = true; },
+  }), { status: 402, headers: { "content-length": "1048577" } });
+  const response = await wrapFetch(client, { fetch: async () => foreign })(url);
+  assert.equal(response, foreign);
+  assert.equal(response.bodyUsed, false);
+  await response.body.cancel();
+  assert.equal(cancelled, true);
+});
+
 test("a malformed receipt does not discard the paid response", async () => {
   const { client } = setup();
   const errors = [];
@@ -344,7 +382,14 @@ function correctable({ proof = "valid", amount = "100" } = {}) {
 
 test("HTTP, MCP and A2A clients answer a verified channel correction once", async () => {
   const web = correctable();
-  const paid = await wrapFetch(web.client, { fetch: paymentHandler(web.server, () => web.required(url), () => new Response("ok")) })(url);
+  const handler = paymentHandler(web.server, () => web.required(url), () => new Response("ok"));
+  const challenges = [];
+  const paid = await wrapFetch(web.client, { fetch: async (request) => {
+    const response = await handler(request);
+    if (response.status === 402) challenges.push(response);
+    return response;
+  } })(url);
+  assert.deepEqual(challenges.map((response) => response.bodyUsed), [true, true]);
   assert.equal(paid.status, 200);
   assert.deepEqual(web.seen, ["100", "350"]);
 
@@ -366,6 +411,7 @@ test("clients return the refusal when a channel correction is unproven or change
   const handler = paymentHandler(forged.server, () => forged.required(url), () => new Response("ok"));
   const refused = await wrapFetch(forged.client, { fetch: handler })(url);
   assert.equal(refused.status, 402);
+  assert.equal((await refused.json()).error, "cumulative_amount_mismatch");
   assert.deepEqual(forged.seen, ["100"]);
 
   const repeated = correctable();

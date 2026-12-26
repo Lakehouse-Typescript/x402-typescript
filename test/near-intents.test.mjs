@@ -113,8 +113,14 @@ test("NEAR Intents rejects altered credentials, destination, amount and insuffic
 test("HTTP rechecks spending limits before funding a quote", async () => {
   const { state, client, server } = setup(spendLimits([{ network: networkId, asset: "USDC", maximum: "105" }]));
   const handler = paymentHandler(server, () => challenge, () => new Response("secret"));
-  const fetcher = wrapFetch(client, { fetch: handler });
+  const challenges = [];
+  const fetcher = wrapFetch(client, { fetch: async (request) => {
+    const response = await handler(request);
+    if (response.status === 402) challenges.push(response);
+    return response;
+  } });
   await assert.rejects(fetcher(resource.url));
+  assert.deepEqual(challenges.map((response) => response.bodyUsed), [true, true]);
   assert.equal(state.submits, 0);
   assert.equal(state.quotes, 1);
   const good = setup(spendLimits([{ network: networkId, asset: "USDC", maximum: "120" }]));
