@@ -40,7 +40,15 @@ export class HttpFacilitator implements FacilitatorPort {
 
   private async request(path: string, body?: unknown, outcome?: "isValid" | "success"): Promise<unknown> {
     const signal = AbortSignal.timeout(this.options.timeoutMs ?? 120_000);
-    const send = () => this.send(path, signal, body, outcome);
+    // Header providers and custom fetch implementations may never observe the deadline.
+    // Reject inside the scheduler so a timeout also hands the slot to the next waiter.
+    const send = () => new Promise<unknown>((resolve, reject) => {
+      signal.throwIfAborted();
+      const abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      this.send(path, signal, body, outcome).then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", abort));
+    });
     return this.schedule ? this.schedule(this.base, signal, send) : send();
   }
 
@@ -55,16 +63,21 @@ export class HttpFacilitator implements FacilitatorPort {
       signal,
       redirect: "error",
     });
+    if (signal.aborted) {
+      // A custom fetch can still return a response after the caller timed out.
+      void response.body?.cancel().catch(() => {});
+      signal.throwIfAborted();
+    }
     if (!response.ok) {
       if (!outcome) void response.body?.cancel().catch(() => {});
       // Some facilitators report a refused payment with an error status. An error status never means success.
-      const refusal = outcome ? await readJson(response, facilitatorBodyLimit).catch(() => undefined) : undefined;
+      const refusal = outcome ? await readJson(response, facilitatorBodyLimit, signal).catch(() => undefined) : undefined;
       if (!outcome || !isObject(refusal) || refusal[outcome] !== false) {
         throw new PaymentError("facilitator_http_error", `Facilitator returned HTTP ${response.status}`);
       }
       return refusal;
     }
-    const result = await readJson(response, facilitatorBodyLimit);
+    const result = await readJson(response, facilitatorBodyLimit, signal);
     if (!outcome || !isObject(result)) return result;
     const { extensionResponses: _untrusted, ...rest } = result;
     const responses = readExtensionResponses(response);

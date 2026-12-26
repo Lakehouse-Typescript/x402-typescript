@@ -38,14 +38,10 @@ async function findRequired(response: Response): Promise<RequiredMessage | undef
     return parsed;
   }
   let value: unknown;
-  const copy = response.clone();
-  try { value = await readJson(copy, 1_048_576); }
+  try { value = await readJson(response.clone(), 1_048_576); }
   catch (error) {
     if (error instanceof PaymentError) return undefined;
     throw error;
-  } finally {
-    // A large Content-Length can stop readJson before it opens the stream.
-    if (!copy.bodyUsed) discardBody(copy);
   }
   if (!isObject(value) || value.x402Version === undefined) return undefined;
   if (value.x402Version !== 1) throw new PaymentError("missing_payment_required_header");

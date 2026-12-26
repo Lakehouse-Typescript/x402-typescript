@@ -63,6 +63,82 @@ test("queued facilitator requests time out before dispatch", async (t) => {
   assert.equal(count, 2);
 });
 
+function mockDeadlines(t) {
+  let latest;
+  t.mock.method(AbortSignal, "timeout", () => {
+    latest = new AbortController();
+    return latest.signal;
+  });
+  return () => latest;
+}
+
+test("a stalled header provider or fetch cannot hold a facilitator slot past its deadline", { timeout: 5000 }, async (t) => {
+  const lastDeadline = mockDeadlines(t);
+  for (const stage of ["headers", "fetch"]) {
+    const gate = Promise.withResolvers(), started = Promise.withResolvers();
+    let calls = 0, headerCalls = 0, cancelled = false;
+    const remote = new HttpFacilitator(base, {
+      maxConcurrency: 1,
+      headers: () => {
+        if (stage === "headers" && ++headerCalls === 1) {
+          started.resolve();
+          return gate.promise;
+        }
+        return {};
+      },
+      fetch: async () => {
+        if (++calls === 1 && stage === "fetch") {
+          started.resolve();
+          return gate.promise;
+        }
+        return Response.json({ kinds: [] });
+      },
+    });
+    const pending = remote.supported();
+    await started.promise;
+    const deadline = lastDeadline();
+    const next = remote.supported();
+    deadline.abort(new DOMException("deadline", "TimeoutError"));
+    await assert.rejects(pending, (error) => error === deadline.signal.reason);
+    await next;
+    gate.resolve(stage === "headers" ? {} : new Response(new ReadableStream({ cancel() { cancelled = true; } })));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(calls, stage === "headers" ? 1 : 2);
+    assert.equal(cancelled, stage === "fetch");
+  }
+});
+
+test("facilitator body timeouts cancel the reader and preserve the deadline error on any status", { timeout: 5000 }, async (t) => {
+  const lastDeadline = mockDeadlines(t);
+  const terms = { scheme: "exact", network: "eip155:84532", asset: "token", payTo: "merchant", amount: "100", maxTimeoutSeconds: 60 };
+  for (const status of [200, 400]) {
+    const started = Promise.withResolvers();
+    let cancelled = false;
+    const body = new ReadableStream({
+      pull() { started.resolve(); },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const remote = new HttpFacilitator(base, { fetch: async () => new Response(body, { status }) });
+    const pending = remote.verify({ x402Version: 2, accepted: terms, payload: {} }, terms);
+    await started.promise;
+    const deadline = lastDeadline();
+    deadline.abort(new DOMException("deadline", "TimeoutError"));
+    await assert.rejects(pending, (error) => error === deadline.signal.reason);
+    assert.equal(cancelled, true);
+    assert.equal(body.locked, false);
+  }
+});
+
+test("facilitator releases an oversized body rejected before the first read", async () => {
+  let cancelled = false;
+  const body = new ReadableStream({ cancel() { cancelled = true; } });
+  const remote = new HttpFacilitator(base, {
+    fetch: async () => new Response(body, { headers: { "content-length": "1048577" } }),
+  });
+  await assert.rejects(remote.supported(), { code: "request_too_large" });
+  assert.equal(cancelled, true);
+});
+
 test("wrapFetch queues per origin in order, drops aborted waiters and enforces the active limit", async () => {
   const gate = Promise.withResolvers(), seen = [];
   let active = 0, peak = 0;

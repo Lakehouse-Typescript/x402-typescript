@@ -24,16 +24,24 @@ export function decodeHeader(value: string, limit = defaultLimit): unknown {
   }
 }
 
-export async function readJson(message: Request | Response, limit = defaultLimit): Promise<unknown> {
+export async function readJson(message: Request | Response, limit = defaultLimit, signal?: AbortSignal): Promise<unknown> {
+  signal?.throwIfAborted();
   const declared = message.headers.get("content-length");
-  if (declared && Number(declared) > limit) throw new PaymentError("request_too_large");
+  if (declared && Number(declared) > limit) {
+    // Cancelling an incoming request could close the socket before the server sends its 413.
+    if ("status" in message) void message.body?.cancel().catch(() => {});
+    throw new PaymentError("request_too_large");
+  }
   const reader = message.body?.getReader();
   if (!reader) throw new PaymentError("invalid_json");
   const chunks: Uint8Array[] = [];
   let size = 0;
+  const abort = () => { void reader.cancel(signal?.reason).catch(() => {}); };
+  signal?.addEventListener("abort", abort, { once: true });
   try {
     for (;;) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       size += value.byteLength;
       if (size > limit) {
@@ -51,9 +59,11 @@ export async function readJson(message: Request | Response, limit = defaultLimit
     }
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
   } catch (cause) {
+    signal?.throwIfAborted();
     if (cause instanceof PaymentError) throw cause;
     throw new PaymentError("invalid_json", "Invalid JSON body", { cause });
   } finally {
+    signal?.removeEventListener("abort", abort);
     reader.releaseLock();
   }
 }

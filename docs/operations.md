@@ -54,7 +54,9 @@ const facilitator = new HttpFacilitator(facilitatorUrl, limits);
 
 Each instance queues requests in arrival order. With `maxConcurrency` set, up to 1,000 requests per origin can wait by default. A full queue rejects the next call with `http_queue_full`. Set `maxQueueSize: 0` for immediate backpressure. Aborting a waiting request frees its place.
 
-`wrapFetch` releases a slot when the fetch returns headers, so the caller can stream the body. Each challenge and paid retry gets its own turn. `HttpFacilitator` holds the slot through the JSON body and counts time in the queue toward `timeoutMs`.
+`wrapFetch` releases a slot when the fetch returns headers, so the caller can stream the body. Each challenge and paid retry gets its own turn.
+
+`HttpFacilitator` uses one deadline for queueing, preparing headers, sending the request and reading the JSON body. When `timeoutMs` expires, the call rejects with `TimeoutError` and frees its slot. A custom callback can keep running after the timeout. Late headers never trigger a request, and the client cancels late response bodies. Custom fetch implementations should honor the supplied abort signal.
 
 ## HTTP header size
 
