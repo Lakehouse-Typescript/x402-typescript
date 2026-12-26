@@ -102,7 +102,7 @@ For `clearing`, `maxFee` is `"0"` by default, which refuses every operator fee. 
 
 Run `npm run check` and `npm run verify:exports` before publishing. Exercise each deployed binding on its test network with funded accounts and verify the resulting transfers, fees, replay protection, and recovery behavior.
 
-Run `npm audit --omit=dev` and review upstream advisories as part of each release. Keep the lockfile current when updating network SDKs. Dependency ranges have no upper bound unless a package states one, so new installations receive SDK versions that the lockfile does not cover. Run `npm outdated` before a release. When an SDK's new major version does not work, add an upper bound such as `>=1.98.0 <2.0.0` to the package that uses it and run `npm run sync:package`.
+Run `npm audit --omit=dev` and review upstream advisories as part of each release. Keep the lockfile current when updating network SDKs. Dependency ranges have no upper bound unless a package states one, so new installations receive SDK versions that the lockfile does not cover. Run `npm outdated` before a release. For an incompatible SDK release, document the compatible range in the consuming package and run `npm run sync:package`.
 
 For TypeScript projects using NodeNext resolution, `skipLibCheck` accommodates the declarations shipped by the Keeta, TRON, and Aptos SDKs while preserving application type checking.
 

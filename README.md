@@ -1,8 +1,8 @@
-# x402-typescript
+# x402 TypeScript — HTTP payments for APIs
 
-Node.js 22.12.0+ · [npm][lh-pkg] · [Ecosystem][lh-hub]
+Send and accept HTTP payments with TypeScript clients, resource servers, and facilitators for the x402 protocol. This independent implementation includes transport adapters, extensions, and network integrations through focused imports from one npm package.
 
-An independent TypeScript implementation of the x402 payment protocol. One npm package provides payment clients, resource servers, facilitators, transport adapters, extensions, and network integrations through focused subpath imports.
+Node.js 22.12.0+ · [`x402-typescript` on npm][lh-pkg] · [Ecosystem][lh-hub]
 
 [Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [Packages](#packages) · [Guides](#protocol-and-operations) · [License](LICENSE)
 

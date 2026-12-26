@@ -1,4 +1,6 @@
-# x402 features
+# x402 TypeScript features
+
+[Quick start](README.md#getting-started) · [x402-typescript](README.md)
 
 ## Charge for an endpoint
 

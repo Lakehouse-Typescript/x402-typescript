@@ -24,7 +24,7 @@
     "typescript": ">=5.9.0",
     "utf-8-validate": ">=5.0.10"
   },
-  "description": "Send and accept HTTP payments in TypeScript using the x402 protocol.",
+  "description": "Send and accept HTTP payments with TypeScript clients, resource servers, and facilitators for the x402 protocol.",
   "keywords": [
     "x402",
     "payments",
