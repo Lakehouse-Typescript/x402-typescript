@@ -26,7 +26,9 @@ npx x402 doctor evm
 The installed command is `x402`. Its aliases are `x402-ts` and
 `x402-typescript`. Run `x402 doctor --help` for an example.
 
-Pass one or more integration names to `doctor` to check local SDK imports. It prints a single npm command for any missing packages.
+Look for `x402-typescript/evm: imports resolved`. This checks local SDK
+imports before you set up a wallet. Pass several integration names to
+`doctor` to get a single npm command for any missing packages.
 
 ## Charge for an endpoint
 
@@ -62,6 +64,10 @@ const handler = paymentHandler(payments, (request) => ({
 createServer(nodeRoute(handler, "http://127.0.0.1:3000")).listen(3000, "127.0.0.1");
 ```
 
+Check the challenge first with `curl -i http://127.0.0.1:3000/weather`.
+Expect HTTP 402 and a `Payment-Required` header. This request only reads
+the payment terms.
+
 Return `undefined` from the route function to serve a request for free. The handler runs after the payment is verified. The payment settles only when the handler answers with a status below 400.
 
 ## Pay for a request
@@ -70,8 +76,6 @@ In a second terminal, run `npm install viem`. Use a dedicated Base Sepolia
 test account funded with test USDC and set `CLIENT_KEY` through your local
 secret manager. Save the example as `client.mts`. Running
 `node --experimental-strip-types client.mts` authorizes a testnet payment.
-To inspect the challenge alone, run `curl -i http://127.0.0.1:3000/weather`
-and look for HTTP 402.
 
 `wrapFetch` answers a payment challenge and repeats the request. The policy decides what the client may spend, and a payment outside the limits is never signed.
 
