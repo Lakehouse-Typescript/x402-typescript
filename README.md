@@ -161,7 +161,8 @@ node examples/evm/client.mjs
 
 ## Narrow caught errors
 
-Import `isPaymentError` from `x402-typescript` to narrow a caught value.
+Import `isPaymentError` from `x402-typescript` or
+`x402-typescript/errors` to narrow a caught value.
 `isPaymentError(error, 'invalid_network')` checks the class and the exact
 `code`. Pass several values to handle a group, or just the error to
 match the whole class. Handle `ChargedOperationError` separately to retain its settlement receipt.

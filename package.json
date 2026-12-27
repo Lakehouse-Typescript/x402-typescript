@@ -53,6 +53,17 @@
       },
       "default": "./dist/esm/core/index.js"
     },
+    "./errors": {
+      "import": {
+        "types": "./dist/types/core/errors.d.ts",
+        "default": "./dist/esm/core/errors.js"
+      },
+      "require": {
+        "types": "./dist/cjs/core/errors.d.cts",
+        "default": "./dist/cjs/core/errors.cjs"
+      },
+      "default": "./dist/esm/core/errors.js"
+    },
     "./a2a": {
       "import": {
         "types": "./dist/types/a2a/index.d.ts",
