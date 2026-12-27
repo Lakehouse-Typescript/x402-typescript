@@ -26,3 +26,17 @@ export function errorMessage(error: unknown): string | undefined {
 export function errorCode(error: unknown, fallback: string): string {
   return error instanceof PaymentError ? error.code : fallback;
 }
+
+/** Match PaymentError and optionally narrow its code. */
+export function isPaymentError<Code extends PaymentError["code"]>(
+  error: unknown, code: Code, ...others: Code[]
+): error is PaymentError & { readonly code: Code };
+export function isPaymentError(
+  error: unknown, ...codes: PaymentError["code"][]
+): error is PaymentError;
+export function isPaymentError(
+  error: unknown, ...codes: PaymentError["code"][]
+): error is PaymentError {
+  return error instanceof PaymentError &&
+    (codes.length === 0 || codes.includes(error.code));
+}

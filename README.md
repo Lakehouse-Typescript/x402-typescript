@@ -159,6 +159,13 @@ node examples/evm/server.mjs
 node examples/evm/client.mjs
 ```
 
+## Narrow caught errors
+
+Import `isPaymentError` from `x402-typescript` to narrow a caught value.
+`isPaymentError(error, 'invalid_network')` checks the class and the exact
+`code`. Pass several values to handle a group, or just the error to
+match the whole class. Handle `ChargedOperationError` separately to retain its settlement receipt.
+
 ## Protocol and operations
 
 The implementation follows the [pinned x402 specifications](https://github.com/x402-foundation/x402/tree/8d9eac76ccbb50105f4a3b0b13fd41b728c5a493/specs). The [coverage guide](docs/coverage.md) maps schemes to packages. The [operations guide](docs/operations.md) covers network configuration, persistence, and recovery.
