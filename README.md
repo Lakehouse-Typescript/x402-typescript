@@ -4,7 +4,7 @@ Send and accept HTTP payments with TypeScript clients, resource servers, and fac
 
 Node.js 22.12.0+ · [`x402-typescript` on npm][lh-pkg] · [Ecosystem][lh-hub]
 
-[Quick start](#getting-started) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [Packages](#packages) · [Guides](#protocol-and-operations) · [License](LICENSE)
+[Quick start](#getting-started) · [Charge](#charge-for-an-endpoint) · [Pay](#pay-for-a-request) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [Packages](#packages) · [Guides](#protocol-and-operations) · [License](LICENSE)
 
 ## Getting started
 
@@ -32,7 +32,7 @@ imports before you set up a wallet. Pass several integration names to
 
 ## Charge for an endpoint
 
-This server asks for 0.001 USDC on Base Sepolia before it answers. The facilitator checks and submits the payment, so the server needs no keys.
+This server asks for 0.001 USDC on Base Sepolia before it answers. The facilitator checks and submits the payment, so the server runs keyless.
 Replace `0xYourAddress` with your receiving address on Base Sepolia. Save
 the server as `weather.mts`, run `node --experimental-strip-types weather.mts`,
 and keep that terminal open. Stop the server with Ctrl+C.
@@ -86,12 +86,14 @@ Return `undefined` from the route function to serve a request for free. The hand
 
 ## Pay for a request
 
-In a second terminal, run `npm install viem`. Use a dedicated Base Sepolia
+Open a second terminal in the project from [Getting started](#getting-started).
+If the client lives in a separate project, install both packages there with
+`npm install x402-typescript viem`. Use a dedicated Base Sepolia
 test account funded with test USDC and set `CLIENT_KEY` through your local
 secret manager. Save the example as `client.mts`. Running
 `node --experimental-strip-types client.mts` authorizes a testnet payment.
 
-`wrapFetch` answers a payment challenge and repeats the request. The policy decides what the client may spend, and a payment outside the limits is never signed.
+`wrapFetch` answers a payment challenge and repeats the request. The policy sets the spending limits. The client signs only payments within those limits.
 
 ```ts
 import { PaymentClient, spendLimits } from "x402-typescript/core";

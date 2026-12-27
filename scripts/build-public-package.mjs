@@ -65,7 +65,8 @@ for (const workspace of workspaces) {
   copyTree(join(workspace.path, "dist", "esm"), join(outputDirectory, "types"), workspace.id, "types");
 }
 
-for (const [subpath, conditions] of Object.entries(publicManifest.exports)) {
+const modules = Object.entries(publicManifest.exports).filter(([key]) => key !== "./package.json");
+for (const [subpath, conditions] of modules) {
   for (const format of ["import", "require"]) {
     for (const [key, path] of Object.entries(conditions[format])) {
       const target = resolve(root, path);
@@ -104,7 +105,7 @@ function integrationImports(entry) {
   return Object.fromEntries([...peers].map(([name, paths]) => [name, [...paths].sort()]));
 }
 
-const integrations = Object.fromEntries(Object.entries(publicManifest.exports)
+const integrations = Object.fromEntries(modules
   .filter(([key]) => key !== ".")
   .map(([key, entry]) => [key.slice(2), integrationImports(entry.import.default)]));
 writeFileSync(join(outputDirectory, "integrations.json"), JSON.stringify(integrations) + "\n");

@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 const run = promisify(execFile);
 const root = resolve(import.meta.dirname, "..");
 const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-const entries = Object.entries(manifest.exports).map(([subpath, conditions]) => ({
+const entries = Object.entries(manifest.exports).filter(([key]) => key !== "./package.json").map(([subpath, conditions]) => ({
   name: `x402-typescript${subpath === "." ? "" : subpath.slice(1)}`,
   targets: [conditions.import, conditions.require].flatMap((format) => Object.values(format)).map((path) => resolve(root, path)),
 }));

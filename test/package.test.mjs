@@ -61,6 +61,10 @@ test("the core installs independently of network SDKs", () => {
 
 test("every subpath has declarations in the format of the code they describe", () => {
   for (const [subpath, conditions] of Object.entries(manifest.exports)) {
+    if (subpath === "./package.json") {
+      assert.equal(conditions, subpath);
+      continue;
+    }
     assert.match(conditions.import.default, /\.js$/, subpath);
     assert.match(conditions.import.types, /\.d\.ts$/, subpath);
     assert.match(conditions.require.default, /\.cjs$/, subpath);

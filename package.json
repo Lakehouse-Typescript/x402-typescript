@@ -459,7 +459,8 @@
         "default": "./dist/cjs/xrpl/file-store.cjs"
       },
       "default": "./dist/esm/xrpl/file-store.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist/",

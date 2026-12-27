@@ -111,7 +111,7 @@ for (const workspace of workspaces) {
 
 if (!exports["./core"]) throw new Error("The core workspace is required for the root package entrypoint");
 if (!exports["./core/errors"]) throw new Error("The core workspace must export its error types");
-const orderedExports = { ".": exports["./core"], "./errors": exports["./core/errors"], ...exports };
+const orderedExports = { ".": exports["./core"], "./errors": exports["./core/errors"], ...exports, "./package.json": "./package.json" };
 
 const optionalDependencies = normalizeRangeMap(packageManifest.optionalDependencies);
 const generatedManifest = {
