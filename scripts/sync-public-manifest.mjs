@@ -110,9 +110,8 @@ for (const workspace of workspaces) {
 }
 
 if (!exports["./core"]) throw new Error("The core workspace is required for the root package entrypoint");
-exports["."] = exports["./core"];
-const orderedExports = Object.fromEntries([".", ...Object.keys(exports).filter((path) => path !== ".")]
-  .map((path) => [path, exports[path]]));
+if (!exports["./core/errors"]) throw new Error("The core workspace must export its error types");
+const orderedExports = { ".": exports["./core"], "./errors": exports["./core/errors"], ...exports };
 
 const optionalDependencies = normalizeRangeMap(packageManifest.optionalDependencies);
 const generatedManifest = {
@@ -158,12 +157,12 @@ if (check) {
   if (JSON.stringify(packageManifest) !== JSON.stringify(generatedManifest)) {
     throw new Error("The root npm package manifest is out of date. Run npm run sync:package.");
   }
-  console.log(`Verified the x402-typescript manifest and ${Object.keys(exports).length} public subpaths`);
+  console.log(`Verified the x402-typescript manifest and ${Object.keys(orderedExports).length} public subpaths`);
 } else {
   for (const workspace of workspaces) {
     const expected = normalizeRanges(workspace.manifest);
     writeFileSync(join(workspace.path, "package.json"), `${JSON.stringify(expected, null, 2)}\n`);
   }
   writeFileSync(packagePath, `${JSON.stringify(generatedManifest, null, 2)}\n`);
-  console.log(`Updated one public package with ${Object.keys(exports).length} subpaths and ${runtimeDependencies.size} optional integration peers`);
+  console.log(`Updated one public package with ${Object.keys(orderedExports).length} subpaths and ${runtimeDependencies.size} optional integration peers`);
 }
