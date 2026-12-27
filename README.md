@@ -68,6 +68,20 @@ Check the challenge first with `curl -i http://127.0.0.1:3000/weather`.
 Expect HTTP 402 and a `Payment-Required` header. This request only reads
 the payment terms.
 
+To check the challenge in a local test, run the following in a second
+terminal. It sends a plain GET and checks both the status and the header.
+
+```sh
+node --input-type=module <<'JS'
+import assert from "node:assert/strict";
+
+const response = await fetch("http://127.0.0.1:3000/weather");
+assert.equal(response.status, 402);
+assert.ok(response.headers.get("Payment-Required"));
+await response.body?.cancel();
+JS
+```
+
 Return `undefined` from the route function to serve a request for free. The handler runs after the payment is verified. The payment settles only when the handler answers with a status below 400.
 
 ## Pay for a request
