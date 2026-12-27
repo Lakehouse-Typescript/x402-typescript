@@ -166,6 +166,18 @@ Import `isPaymentError` from `x402-typescript` to narrow a caught value.
 `code`. Pass several values to handle a group, or just the error to
 match the whole class. Handle `ChargedOperationError` separately to retain its settlement receipt.
 
+## Check HTTP concurrency
+
+A request holds its slot until the response body finishes. The fixtures
+verify per-origin queue order, cancellation while waiting and slot release
+after a timeout or oversized response.
+
+```sh
+npm ci
+npm run build
+node --test test/http-concurrency.test.mjs
+```
+
 ## Protocol and operations
 
 The implementation follows the [pinned x402 specifications](https://github.com/x402-foundation/x402/tree/8d9eac76ccbb50105f4a3b0b13fd41b728c5a493/specs). The [coverage guide](docs/coverage.md) maps schemes to packages. The [operations guide](docs/operations.md) covers network configuration, persistence, and recovery.
