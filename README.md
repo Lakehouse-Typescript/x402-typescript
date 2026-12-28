@@ -2,9 +2,11 @@
 
 Request payment for an HTTP endpoint, handle a 402 challenge with Fetch and verify settlement through a facilitator. This independent implementation of the x402 protocol includes TypeScript clients, server adapters and network integrations.
 
-Node.js 22.12+ · [`x402-typescript` on npm](https://www.npmjs.com/package/x402-typescript) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [HTTP and network integrations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
+Node.js 22.12+ · [`x402-typescript` on npm](https://www.npmjs.com/package/x402-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [HTTP and network integrations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
 
-## Getting started
+<a id="getting-started"></a>
+
+## Quick start
 
 Check the EVM integration locally before setting up a wallet.
 

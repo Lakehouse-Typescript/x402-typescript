@@ -37,7 +37,9 @@
     "type": "git",
     "url": "git+https://github.com/Lakehouse-Typescript/x402-typescript.git"
   },
-  "bugs": "https://github.com/Lakehouse-Typescript/x402-typescript/issues",
+  "bugs": {
+    "url": "https://github.com/Lakehouse-Typescript/x402-typescript/issues"
+  },
   "main": "./dist/cjs/core/index.cjs",
   "module": "./dist/esm/core/index.js",
   "types": "./dist/types/core/index.d.ts",
@@ -466,6 +468,7 @@
     "dist/",
     "bin/x402-typescript.mjs",
     "README.md",
+    "FEATURES.md",
     "docs/",
     "LICENSE",
     "NOTICE"
