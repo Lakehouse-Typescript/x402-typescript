@@ -17,4 +17,4 @@
 - Verify and settle payments with the network integrations your service uses.
 - Coordinate settlements, transaction proofs and submissions through file-backed storage.
 
-[Charge for an endpoint](README.md#charge-for-an-endpoint) · [Pay for a request](README.md#pay-for-a-request) · [Run your own facilitator](README.md#run-your-own-facilitator) · [Network coverage](docs/coverage.md)
+[Charge for an endpoint](README.md#charge-for-an-endpoint) · [Pay for a request](README.md#pay-for-a-request) · [Run your own facilitator](docs/usage.md#run-your-own-facilitator) · [Network coverage](docs/coverage.md)
