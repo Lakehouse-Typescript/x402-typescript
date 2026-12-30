@@ -4,7 +4,7 @@ Add a price to an HTTP endpoint or pay for a request with Fetch. The server repl
 
 This independent x402 implementation includes TypeScript clients, server adapters and network integrations.
 
-Node.js 22.12+ · [`x402-typescript` on npm](https://www.npmjs.com/package/x402-typescript) · [Quick start](#quick-start) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [HTTP and network integrations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
+Node.js 22.12+ · [`x402-typescript` on npm](https://www.npmjs.com/package/x402-typescript) · [Quick start](#quick-start) · [CLI](#command-line) · [Features](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/FEATURES.md) · [HTTP and network integrations](docs/usage.md) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE) · [Notices](NOTICE)
 
 <a id="getting-started"></a>
 
@@ -87,5 +87,11 @@ console.log(await response.json());
 The client limits each payment to 1,000 atomic units and prints the settlement transaction and weather report. Press Ctrl+C in the server terminal to finish.
 
 </details>
+
+## Command line
+
+Use `npx x402 --help` for options and `npx x402 --version` to check the installed version.
+
+Run `npx x402 doctor evm solana` to check both integrations in one pass. The output groups the required packages by integration so you can install the ones your endpoint uses.
 
 [Import paths](docs/usage.md#packages) · [Run a facilitator](docs/usage.md#run-your-own-facilitator) · [Operations](docs/operations.md) · [Protocol coverage](docs/coverage.md)
