@@ -16,11 +16,15 @@
     "test": "npm run check",
     "verify:exports": "node scripts/verify-exports.mjs",
     "verify:consumer": "npm run build && node scripts/verify-consumer.mjs",
-    "prepublishOnly": "npm run build && npm run verify:exports"
+    "prepublishOnly": "npm run build && npm run verify:exports",
+    "lint": "node scripts/lint.mjs",
+    "lint:folders": "node scripts/lint.mjs --folders",
+    "lint:code": "oxlint . --disable-nested-config --format unix"
   },
   "devDependencies": {
     "@types/node": ">=22.0.0",
     "esbuild": ">=0.25.0",
+    "oxlint": ">=1.95.0",
     "typescript": ">=5.9.0",
     "utf-8-validate": ">=5.0.10"
   },
