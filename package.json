@@ -9,6 +9,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
+    "cli": "node bin/x402-typescript.mjs",
     "prepack": "npm run build",
     "sync:package": "node scripts/sync-public-manifest.mjs",
     "build": "node scripts/build.mjs",

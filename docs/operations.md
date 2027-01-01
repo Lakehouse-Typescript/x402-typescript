@@ -1,5 +1,7 @@
 # Operations
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](usage.md)
+
 ## Network configuration
 
 Configure the chain identifier, asset, recipient, and payment method for each route. Use the token's published EIP-712 name and version for EVM authorization. Point facilitators at a trusted RPC endpoint for the configured network and fund the fee-paying account with the native asset.
@@ -68,7 +70,7 @@ Configure fee ceilings, confirmation requirements, and timeouts for the network 
 
 `settlement_pending` means that a transaction was submitted, or may have been, and its outcome is unknown. The resource server asks the facilitator once more, and the facilitator looks that transaction up. If the outcome is still unknown, the buyer is refused and the receipt names the transaction. The buyer can send the same payment again. The operation then runs again, and the purchase completes once the transaction has landed. On EVM networks, Solana, and XRPL, a payment that expired without landing is refused before the operation runs. Check the hash on the chain before creating a new payment.
 
-For Atto and Solana `upto`, check the original payment directly instead of resubmitting it. For a pending Atto payment, call `settle` with the original payment to check the outcome of that submission. A Solana `upto` claim closes the channel that a new verification needs, so look up the transaction that the receipt names.
+For Atto and Solana `upto`, reuse the original payment to check its status. Submit each payment only once. For a pending Atto payment, call `settle` with the original payment to check the outcome of that submission. A Solana `upto` claim closes the channel that a new verification needs, so look up the transaction that the receipt names.
 
 The facilitator remembers such a payment for a limited time. On EVM networks, Solana, and XRPL that is one hour. For `authCaptureEvm` it is one hour after the capture deadline, or after the refund deadline for a refund. On other networks it ends some time after the payment itself expires. A payment that landed and is sent again later is refused, so reconcile it by its hash.
 
@@ -156,7 +158,7 @@ For Starknet, each executor account settles one payment at a time. Use several a
 
 For NEAR, the relayer sends one transaction at a time per account. If a broadcast is lost, the next settlement sends the same signed transaction again before it continues.
 
-For Concordium, a custom client should provide `getBlockInfo`. Without it, a payment that expires before it lands keeps its account nonce locked for a day.
+For Concordium, implement `getBlockInfo` in your custom client. This lets the client release the account nonce when a payment expires before confirmation. Otherwise, the nonce stays locked for a day.
 
 ## Canton
 

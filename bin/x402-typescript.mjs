@@ -13,7 +13,7 @@ Example:
 
 Options:
   -h, --help  Show this help
-  --version   Print the package version`;
+  --version   Print the installed version`;
 
 function installed(specifier) {
   try {

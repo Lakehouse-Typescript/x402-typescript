@@ -1,6 +1,8 @@
 # x402 TypeScript — HTTP and network integrations
 
-[Project and setup](../README.md)
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md)
+
+[Check the payment terms](#check-the-payment-terms) · [Packages](#packages) · [Run your own facilitator](#run-your-own-facilitator) · [Check error types](#check-error-types) · [Check HTTP concurrency](#check-http-concurrency) · [Protocol and operations](#protocol-and-operations)
 
 ## Check the payment terms
 

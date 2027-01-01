@@ -1,6 +1,6 @@
 # x402 TypeScript features
 
-[Quick start](README.md#getting-started) · [x402-typescript](README.md)
+[Project overview](README.md) · [Quick start](README.md#quick-start) · [CLI](README.md#command-line) · [Guide](docs/usage.md)
 
 ## Charge for an endpoint
 

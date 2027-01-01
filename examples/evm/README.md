@@ -1,5 +1,7 @@
 # EVM HTTP example
 
+[Project overview](../../README.md) · [Quick start](../../README.md#quick-start) · [CLI](../../README.md#command-line) · [Features](../../FEATURES.md) · [Guide](../../docs/usage.md)
+
 This example uses an EIP-3009 token on a test network. Use a token contract that implements the authorization method and whose EIP-712 domain matches the configured name and version.
 
 Build the workspace first with `npm run build`.

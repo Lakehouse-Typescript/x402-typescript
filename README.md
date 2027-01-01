@@ -10,7 +10,7 @@ Node.js 22.12+ · [`x402-typescript` on npm](https://www.npmjs.com/package/x402-
 
 ## Quick start
 
-Install the package and `viem`, then check that Node.js can load the EVM integration. A wallet is only needed for the payment step.
+Verify the EVM integration locally with `x402 doctor evm`. Install the package and `viem` for this check. Connect a wallet when you reach the payment step.
 
 ```sh
 npm install x402-typescript viem
@@ -93,7 +93,7 @@ The client limits each payment to 1,000 atomic units. Reuse the same `budget` ac
 
 ## Command line
 
-Use `npx x402 --help` for options and `npx x402 --version` to check the installed version.
+Run `npx x402 --help` to see available options. Run `npx x402 --version` to check the installed version.
 
 Run `npx x402 doctor evm solana` to check both integrations in one pass. The output groups the required packages by integration so you can install the ones your endpoint uses.
 
@@ -101,7 +101,18 @@ Run `npx x402 doctor evm solana` to check both integrations in one pass. The out
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command prints the version of the installed `x402` CLI.
+### Run the local CLI
+
+After `npm install` and `npm run build` in the repository root, use these commands to see the options and version for `x402`.
+
+```sh
+npm run --silent cli -- --help
+npm run --silent cli -- --version
+```
+
+### Test the npm archive
+
+Pack the checkout and install the archive in a temporary project. The final command prints the version of `x402` from that project.
 
 ```sh
 npm install

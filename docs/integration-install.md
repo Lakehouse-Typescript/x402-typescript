@@ -1,5 +1,7 @@
 # Integration SDKs
 
+[Project overview](../README.md) · [Quick start](../README.md#quick-start) · [CLI](../README.md#command-line) · [Features](../FEATURES.md) · [Guide](usage.md)
+
 Install `x402-typescript` first, then add the SDKs for each subpath you import. The base install includes core, HTTP, storage, MCP, A2A, NEAR Intents and `x402-typescript/extensions/identifier`. The full `extensions` entry point uses the additional packages listed below.
 
 ## Check your installation
