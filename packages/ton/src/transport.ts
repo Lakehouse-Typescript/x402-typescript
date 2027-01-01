@@ -1,8 +1,8 @@
 import { Address, Cell, beginCell, loadMessage } from "@ton/core";
 import type { Message, Transaction } from "@ton/core";
 import { TonClient } from "@ton/ton";
-import { isObject } from "@x402-typescript/core";
-import type { Network } from "@x402-typescript/core";
+import { isObject } from "x402-typescript-core";
+import type { Network } from "x402-typescript-core";
 import { address, cellFromBase64, fail, globalIds, raw } from "./codec.js";
 
 export interface TonWalletState {

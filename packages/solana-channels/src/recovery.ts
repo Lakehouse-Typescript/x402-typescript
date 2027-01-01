@@ -1,6 +1,6 @@
 import { type Connection, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import type { SolanaSigner } from "@x402-typescript/solana";
-import { PaymentError, canonical } from "@x402-typescript/core";
+import type { SolanaSigner } from "x402-typescript-solana";
+import { PaymentError, canonical } from "x402-typescript-core";
 import {
   CHANNEL_PROGRAM, OPEN_SLOT_WINDOW, channelAddress, channelError, checkChannel, decodeChannel, distributeInstruction,
   finalizeInstruction, reclaimInstruction, sealInstruction, type ChannelBinding, type ChannelState,

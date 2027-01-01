@@ -1,9 +1,9 @@
 import { Account, hash, transaction } from "starknet";
 import type { Call } from "starknet";
 import type { StarknetCall } from "./codec.js";
-import { isObject } from "@x402-typescript/core";
+import { isObject } from "x402-typescript-core";
 import { address, chains, fail, felt } from "./codec.js";
-import type { Network } from "@x402-typescript/core";
+import type { Network } from "x402-typescript-core";
 
 export class StarknetRpcError extends Error {
   constructor(readonly rpcCode: number) { super("Starknet RPC error"); }

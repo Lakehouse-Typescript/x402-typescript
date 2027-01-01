@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { link, mkdir, open, rm } from "node:fs/promises";
 import { join } from "node:path";
-import type { ProofStore } from "@x402-typescript/core";
+import type { ProofStore } from "x402-typescript-core";
 
 export class FileProofStore implements ProofStore {
   constructor(private readonly directory: string) {}

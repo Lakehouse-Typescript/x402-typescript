@@ -2,11 +2,11 @@ import {
   LegacyNetworks, PaymentError, PaymentFacilitator, isObject, normalizeLegacyRequirements,
   parseLegacySettlement, parsePayment, parseRequired, parseRequirements, parseSettlement, parseSupported, parseVerify,
   toLegacyPayment, toLegacyRequired,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import type {
   FacilitatorPort, HttpRequestEvidence, LegacyPaymentPayload, PaymentPayload, PaymentRequirements, ResourceInfo,
   JsonObject, Network, Settlement, SettlementOptions, Supported, SupportedKind, VerifyResult,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import { requestScheduler, type HttpConcurrencyOptions } from "./concurrency.js";
 import { decodeHeader, encodeHeader, jsonResponse, readJson } from "./wire.js";
 

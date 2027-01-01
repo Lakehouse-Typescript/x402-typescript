@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { link, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { JsonFileStore } from "@x402-typescript/storage";
+import { JsonFileStore } from "x402-typescript-storage";
 import type { BatchChannelRecord, BatchChannelStore } from "./batch-store.js";
 import type { IdentityStore } from "./transport.js";
 import type { RecoveryRecord, RecoveryStore } from "./recovery.js";

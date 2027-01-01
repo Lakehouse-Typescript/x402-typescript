@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 import { withDirectoryLock } from "./directory-lock.js";
 
 /** Lets one process at a time submit transactions for an account, so that their sequence numbers do not collide. */

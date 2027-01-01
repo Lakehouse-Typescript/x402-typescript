@@ -14,6 +14,18 @@ const workspaces = readdirSync(join(root, "packages"), { withFileTypes: true })
     return { id: entry.name, path, manifest };
   });
 
+const publicPaths = new Map();
+for (const { id, manifest } of workspaces) {
+  for (const subpath of Object.keys(manifest.exports ?? {})) {
+    const suffix = subpath === "." ? "" : subpath.slice(1);
+    const publicPath = `./${id}${suffix}`;
+    if (!publicManifest.exports[publicPath]) {
+      throw new Error(`Missing public export ${publicPath}`);
+    }
+    publicPaths.set(manifest.name + suffix, publicPath);
+  }
+}
+
 function filesIn(path) {
   return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
     const file = join(path, entry.name);
@@ -33,20 +45,23 @@ function copyTree(sourceDirectory, targetDirectory, workspaceId, kind) {
     const destination = join(targetDirectory, workspaceId, outputRelativePath);
     mkdirSync(dirname(destination), { recursive: true });
     let contents = readFileSync(source, "utf8");
+    contents = contents.replace(/(["'])(x402-typescript-[^"']+)\1/g, (match, quote, specifier) => {
+      const publicPath = publicPaths.get(specifier);
+      if (!publicPath) {
+        throw new Error(`${source} imports an unknown workspace path ${specifier}`);
+      }
+      if (kind !== "cjs") {
+        return `${quote}${publicManifest.name}${publicPath.slice(1)}${quote}`;
+      }
+      const target = publicManifest.exports[publicPath].require.default;
+      const path = relative(dirname(destination), resolve(root, target));
+      return `${quote}${path.startsWith(".") ? path : `./${path}`}${quote}`;
+    });
     if (kind === "cjs") {
-      contents = contents.replace(/(["'])(@x402-typescript\/[^"']+)\1/g, (match, quote, specifier) => {
-        const publicPath = `./${specifier.slice("@x402-typescript/".length)}`;
-        const target = publicManifest.exports[publicPath]?.require.default;
-        if (!target) throw new Error(`${source} imports an unknown workspace path ${specifier}`);
-        const path = relative(dirname(destination), resolve(root, target));
-        return `${quote}${path.startsWith(".") ? path : `./${path}`}${quote}`;
-      });
       contents = contents.replace(/(["'])(\.{1,2}\/[^"']+)\.js\1/g, "$1$2.cjs$1");
-    } else {
-      contents = contents.replaceAll("@x402-typescript/", "x402-typescript/");
     }
     contents = contents.replace(/^\s*\/\/# sourceMappingURL=.*$/gm, "");
-    if (contents.includes("@x402-typescript/")) {
+    if (contents.includes("x402-typescript-")) {
       throw new Error(`${source} retains an internal workspace import`);
     }
     writeFileSync(destination, contents);
@@ -55,11 +70,6 @@ function copyTree(sourceDirectory, targetDirectory, workspaceId, kind) {
 
 rmSync(outputDirectory, { recursive: true, force: true });
 for (const workspace of workspaces) {
-  const expectedSubpaths = Object.keys(workspace.manifest.exports ?? {}).map((subpath) =>
-    `./${workspace.id}${subpath === "." ? "" : subpath.slice(1)}`);
-  for (const subpath of expectedSubpaths) {
-    if (!publicManifest.exports[subpath]) throw new Error(`Missing public export ${subpath}`);
-  }
   copyTree(join(workspace.path, "dist", "esm"), join(outputDirectory, "esm"), workspace.id, "esm");
   copyTree(join(workspace.path, "dist", "cjs"), join(outputDirectory, "cjs"), workspace.id, "cjs");
   copyTree(join(workspace.path, "dist", "esm"), join(outputDirectory, "types"), workspace.id, "types");

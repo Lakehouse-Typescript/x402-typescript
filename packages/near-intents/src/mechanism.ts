@@ -1,9 +1,9 @@
 import {
   PaymentError, canonical, isAtomicAmount, isNearIntents, isNetwork, isObject, matchesNearIntents, proofBinding,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import type {
   CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, ProofNetwork, ProofStore, SettleContext,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import type { OneClickApi } from "./api.js";
 
 export interface IntentAsset {

@@ -5,8 +5,8 @@ import {
   generateSignedTransaction, generateSigningMessageForTransaction, parseTypeTag,
 } from "@aptos-labs/ts-sdk";
 import type { Account, AccountAuthenticator } from "@aptos-labs/ts-sdk";
-import { MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { Mechanism, Network, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { Mechanism, Network, SettlementStore, VerifyContext } from "x402-typescript-core";
 import { address, decode, encode, fail, nodeAddress, paymentKey, primaryStore, readAddress, readSigned, readU64, senderAuth, terms, transactionHash } from "./codec.js";
 import type { AptosAccountState, AptosEvent, AptosExecution, AptosTransport } from "./transport.js";
 

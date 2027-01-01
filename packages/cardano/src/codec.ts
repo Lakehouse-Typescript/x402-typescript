@@ -1,7 +1,7 @@
 import * as C from "@emurgo/cardano-serialization-lib-nodejs";
 import { Decoder } from "cbor-x";
-import { isAtomicAmount, normalizeNetwork, PaymentError } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { isAtomicAmount, normalizeNetwork, PaymentError } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 
 export const cardanoNetworks = {
   "cardano:mainnet": { magic: 764824073, id: 1 },

@@ -1,10 +1,10 @@
 import { type Connection, type PublicKey, TransactionInstruction, VersionedTransaction, type VersionedTransactionResponse } from "@solana/web3.js";
-import { associatedTokenAddress, solanaSettlementStore, TOKEN_2022_PROGRAM_ID, type SolanaSigner } from "@x402-typescript/solana";
+import { associatedTokenAddress, solanaSettlementStore, TOKEN_2022_PROGRAM_ID, type SolanaSigner } from "x402-typescript-solana";
 import {
   boundPayment, canonical, isObject, PaymentError, randomHex, sha256,
   type CreateContext, type Mechanism, type Network, type PaymentPayload, type PaymentRequirements,
   type ProofStore, type SettleContext, type Settlement, type SettlementStore, type VerifyContext,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import { Buffer } from "buffer";
 import bs58 from "bs58";
 import {

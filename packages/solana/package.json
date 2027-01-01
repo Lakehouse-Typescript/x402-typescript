@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/solana",
+  "name": "x402-typescript-solana",
   "version": "0.1.0",
   "description": "Solana payment mechanisms",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@solana/web3.js": ">=1.98.0 <2.0.0",
     "bs58": ">=6.0.0",
     "tweetnacl": ">=1.0.3"

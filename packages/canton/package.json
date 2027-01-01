@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/canton",
+  "name": "x402-typescript-canton",
   "version": "0.1.0",
   "description": "Canton exact payments",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@canton-network/core-ledger-proto": ">=1.21.0",
     "@grpc/grpc-js": ">=1.14.0",
     "@protobuf-ts/grpc-transport": ">=2.11.1"

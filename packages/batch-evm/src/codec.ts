@@ -1,10 +1,10 @@
 import {
   type Address, type Hex, encodeAbiParameters, hashTypedData, keccak256, parseAbi, zeroAddress,
 } from "viem";
-import { PaymentError, isObject, randomHex } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
-import { address, chainId, hex, uint } from "@x402-typescript/evm";
-import type { TypedMessage } from "@x402-typescript/evm";
+import { PaymentError, isObject, randomHex } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
+import { address, chainId, hex, uint } from "x402-typescript-evm";
+import type { TypedMessage } from "x402-typescript-evm";
 import type { ChannelConfig, Voucher } from "./storage.js";
 
 export const batchContract = "0x4020074e9dF2ce1deE5A9C1b5c3f541D02a10003" as Address;

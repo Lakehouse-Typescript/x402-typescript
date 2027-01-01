@@ -1,5 +1,5 @@
-import { isObject } from "@x402-typescript/core";
-import type { Network } from "@x402-typescript/core";
+import { isObject } from "x402-typescript-core";
+import type { Network } from "x402-typescript-core";
 import { address, assetId, fail, hex, integer, networkInfo, reference } from "./codec.js";
 import type { CardanoNetwork, CardanoUtxo } from "./codec.js";
 

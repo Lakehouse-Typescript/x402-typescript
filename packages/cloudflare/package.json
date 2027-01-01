@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/cloudflare",
+  "name": "x402-typescript-cloudflare",
   "version": "0.1.0",
   "description": "Cloudflare credit-backed batch payments",
   "keywords": [
@@ -44,9 +44,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
-    "@x402-typescript/extensions": ">=0.1.0",
-    "@x402-typescript/http": ">=0.1.0"
+    "x402-typescript-core": ">=0.1.0",
+    "x402-typescript-extensions": ">=0.1.0",
+    "x402-typescript-http": ">=0.1.0"
   },
   "private": true
 }

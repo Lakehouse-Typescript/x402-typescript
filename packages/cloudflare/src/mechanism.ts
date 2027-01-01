@@ -1,15 +1,15 @@
 import { createHash } from "node:crypto";
 import type { KeyObject } from "node:crypto";
-import { alignDefaults, canonical, isAtomicAmount, isObject, parsePayment, PaymentError, randomHex } from "@x402-typescript/core";
+import { alignDefaults, canonical, isAtomicAmount, isObject, parsePayment, PaymentError, randomHex } from "x402-typescript-core";
 import type {
   HttpRequestEvidence, Mechanism, PaymentMessage, PaymentRequirements, SettleContext, VerifyContext,
-} from "@x402-typescript/core";
-import { httpSignatureHints, readHttpSignatures, signHttpMessage, verifyHttpMessage } from "@x402-typescript/extensions";
-import type { HttpSignature } from "@x402-typescript/extensions";
-import { decodeHeader } from "@x402-typescript/http";
+} from "x402-typescript-core";
+import { httpSignatureHints, readHttpSignatures, signHttpMessage, verifyHttpMessage } from "x402-typescript-extensions";
+import type { HttpSignature } from "x402-typescript-extensions";
+import { decodeHeader } from "x402-typescript-http";
 import { agentOrigin, cloudflareKeyId } from "./directory.js";
 import type { CloudflareRegistry } from "./directory.js";
-import type { SettlementStore } from "@x402-typescript/core";
+import type { SettlementStore } from "x402-typescript-core";
 
 export const cloudflareRegistration = "https://developers.cloudflare.com/ai-crawl-control/features/pay-per-crawl/use-pay-per-crawl-as-ai-owner/verify-ai-crawler/";
 export const cloudflareNetwork = "cloudflare:402";

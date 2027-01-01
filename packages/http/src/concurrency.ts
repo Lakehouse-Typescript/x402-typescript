@@ -1,4 +1,4 @@
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 
 export interface HttpConcurrencyOptions {
   /** Maximum active requests per origin for this client. Omit for unrestricted concurrency. */

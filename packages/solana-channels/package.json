@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/solana-channels",
+  "name": "x402-typescript-solana-channels",
   "version": "0.1.0",
   "description": "Solana payment channel mechanisms",
   "keywords": [
@@ -55,9 +55,9 @@
   },
   "dependencies": {
     "@solana/web3.js": ">=1.98.0 <2.0.0",
-    "@x402-typescript/core": ">=0.1.0",
-    "@x402-typescript/solana": ">=0.1.0",
-    "@x402-typescript/storage": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
+    "x402-typescript-solana": ">=0.1.0",
+    "x402-typescript-storage": ">=0.1.0",
     "bs58": ">=6.0.0",
     "tweetnacl": ">=1.0.3"
   },

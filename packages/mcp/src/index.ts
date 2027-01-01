@@ -1,5 +1,5 @@
-import { ChargedOperationError, PaymentClient, PaymentError, ResourceServer, canonicalJcs, isObject, parseLegacySettlement, parsePayment, parseRequired, parseSettlement, requestBindingDomain, sha256 } from "@x402-typescript/core";
-import type { ExecutionResult, JsonObject, PaymentMessage, PaymentPayload, PaymentRequired, RequiredMessage, Settlement } from "@x402-typescript/core";
+import { ChargedOperationError, PaymentClient, PaymentError, ResourceServer, canonicalJcs, isObject, parseLegacySettlement, parsePayment, parseRequired, parseSettlement, requestBindingDomain, sha256 } from "x402-typescript-core";
+import type { ExecutionResult, JsonObject, PaymentMessage, PaymentPayload, PaymentRequired, RequiredMessage, Settlement } from "x402-typescript-core";
 
 export interface ToolCall {
   name: string;

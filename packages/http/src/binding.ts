@@ -1,5 +1,5 @@
-import { PaymentError, canonicalJcs, isObject, requestBindingDomain, sha256 } from "@x402-typescript/core";
-import type { HttpRequestEvidence, PaymentRequired } from "@x402-typescript/core";
+import { PaymentError, canonicalJcs, isObject, requestBindingDomain, sha256 } from "x402-typescript-core";
+import type { HttpRequestEvidence, PaymentRequired } from "x402-typescript-core";
 
 const utf8 = new TextEncoder();
 

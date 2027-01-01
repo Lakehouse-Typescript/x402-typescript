@@ -3,8 +3,8 @@ import {
   type Address, type Hex, bytesToHex, concatHex, getAddress, hexToBytes, isAddress, keccak256,
   recoverAddress, recoverTypedDataAddress,
 } from "viem";
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { Network } from "@x402-typescript/core";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { Network } from "x402-typescript-core";
 
 export interface Deployment {
   network: Network;

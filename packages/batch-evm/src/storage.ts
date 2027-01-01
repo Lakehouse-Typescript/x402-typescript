@@ -1,6 +1,6 @@
-import { isAtomicAmount, outcomeUnknown } from "@x402-typescript/core";
-import type { Settlement } from "@x402-typescript/core";
-import { JsonFileStore } from "@x402-typescript/storage";
+import { isAtomicAmount, outcomeUnknown } from "x402-typescript-core";
+import type { Settlement } from "x402-typescript-core";
+import { JsonFileStore } from "x402-typescript-storage";
 
 export interface BatchRecord {
   charged: string;

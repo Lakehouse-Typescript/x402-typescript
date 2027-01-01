@@ -3,8 +3,8 @@ import { Application, compileUPLC, parseUPLC, UPLCConst, UPLCProgram } from "@ha
 import { DataB, DataI, DataList } from "@harmoniclabs/plutus-data";
 import type { Data } from "@harmoniclabs/plutus-data";
 import { Encoder } from "cbor-x";
-import { canonical, isObject } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { canonical, isObject } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 import { address, fail, hex, paymentKey } from "./codec.js";
 import { vestedPayCode } from "./blueprint.js";
 import type { CardanoScript, CardanoTransport } from "./transport.js";

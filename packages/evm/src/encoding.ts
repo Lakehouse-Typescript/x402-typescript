@@ -1,8 +1,8 @@
 import {
   type Address, type Hex, encodeAbiParameters, getAddress, isAddress, isHex, keccak256, parseAbiParameters, stringToHex,
 } from "viem";
-import { PaymentError, isAtomicAmount, isObject } from "@x402-typescript/core";
-import type { PaymentRequirements } from "@x402-typescript/core";
+import { PaymentError, isAtomicAmount, isObject } from "x402-typescript-core";
+import type { PaymentRequirements } from "x402-typescript-core";
 import type { TypedMessage } from "./transport.js";
 
 export const permit2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3" as Address;

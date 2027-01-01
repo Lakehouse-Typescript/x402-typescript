@@ -1,9 +1,9 @@
 import { type Connection, PublicKey, TransactionInstruction, type VersionedTransaction } from "@solana/web3.js";
-import { solanaSettlementStore, type SolanaSigner } from "@x402-typescript/solana";
+import { solanaSettlementStore, type SolanaSigner } from "x402-typescript-solana";
 import {
   boundPayment, PaymentError, randomHex, sha256, type CreateContext, type Mechanism, type Network,
   type PaymentPayload, type PaymentRequirements, type ProofStore, type SettleContext, type Settlement, type SettlementStore,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import { Buffer } from "buffer";
 import { recordUptoDeadline, type RecoveryStore } from "./recovery.js";
 import bs58 from "bs58";

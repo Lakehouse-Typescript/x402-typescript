@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/casper",
+  "name": "x402-typescript-casper",
   "version": "0.1.0",
   "description": "Casper exact and upto payment mechanisms",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@noble/curves": ">=2.0.0",
     "@noble/hashes": ">=2.0.0",
     "casper-js-sdk": ">=5.4.1"

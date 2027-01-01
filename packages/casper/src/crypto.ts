@@ -4,7 +4,7 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 
 export function fail(reason: string): never { throw new PaymentError("invalid_casper_" + reason); }
 

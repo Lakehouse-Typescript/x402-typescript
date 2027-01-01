@@ -1,5 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
-import { PaymentError, isObject, sha256, type Network, type PaymentRequirements } from "@x402-typescript/core";
+import { PaymentError, isObject, sha256, type Network, type PaymentRequirements } from "x402-typescript-core";
 import { Buffer } from "buffer";
 import bs58 from "bs58";
 import nacl from "tweetnacl";

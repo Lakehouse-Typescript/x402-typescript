@@ -1,5 +1,5 @@
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { JsonObject } from "@x402-typescript/core";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { JsonObject } from "x402-typescript-core";
 
 export interface OneClickApi {
   tokens(): Promise<readonly string[]>;

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import {
   decode, encodeForSigningClaim, isValidClassicAddress, verifyKeypairSignature,
 } from "xrpl";
-import { PaymentError, compareAmounts, isAtomicAmount, isDecimalAmount } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { PaymentError, compareAmounts, isAtomicAmount, isDecimalAmount } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 
 export function fail(reason: string): never { throw new PaymentError("invalid_xrpl_" + reason); }
 

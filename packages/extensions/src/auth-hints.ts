@@ -1,5 +1,5 @@
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { JsonObject, PaymentRequired } from "@x402-typescript/core";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { JsonObject, PaymentRequired } from "x402-typescript-core";
 
 export interface AuthMethod extends JsonObject { type: string }
 export interface AuthRequirement { acceptIndexes: number[]; methods: AuthMethod[] }

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { isObject, MemorySettlementStore } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentPayload, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { isObject, MemorySettlementStore } from "x402-typescript-core";
+import type { Mechanism, Network, PaymentPayload, SettlementStore, VerifyContext } from "x402-typescript-core";
 import {
   cantonError, cantonKeyFingerprint, cantonNetworks, cantonTerms, cid, decimal, decimalText, encodeGzip,
   hashingScheme, parseCantonPayload, party, verifyCantonSignature,

@@ -1,6 +1,6 @@
 import { constants, ec, hash, outsideExecution, typedData } from "starknet";
-import { canonical, isAtomicAmount, isObject, PaymentError } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { canonical, isAtomicAmount, isObject, PaymentError } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 
 export function fail(code: string): never { throw new PaymentError(code); }
 export const prime = (1n << 251n) + 17n * (1n << 192n) + 1n;

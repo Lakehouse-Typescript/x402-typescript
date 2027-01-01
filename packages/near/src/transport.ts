@@ -1,4 +1,4 @@
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 import { accountId, unsigned } from "./codec.js";
 
 export interface NearBlock { height: bigint; hash: string }

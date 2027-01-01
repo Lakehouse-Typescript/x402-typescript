@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/keeta",
+  "name": "x402-typescript-keeta",
   "version": "0.1.0",
   "description": "Keeta exact payment mechanisms",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@keetanetwork/keetanet-client": ">=0.19.10"
   },
   "private": true

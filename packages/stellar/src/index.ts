@@ -2,8 +2,8 @@ import {
   Account, Address, Keypair, Networks, Operation, StrKey, Transaction, TransactionBuilder,
   authorizeEntry, hash as sha256, inspectAuthEntry, nativeToScVal, rpc, scValToBigInt, xdr,
 } from "@stellar/stellar-sdk";
-import { MemorySettlementStore, PaymentError, isAtomicAmount } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, isAtomicAmount } from "x402-typescript-core";
+import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "x402-typescript-core";
 
 export type StellarRpc = Pick<rpc.Server,
   "getNetwork" | "getLatestLedger" | "getAccount" | "simulateTransaction" | "sendTransaction" | "getTransaction">;

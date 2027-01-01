@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { AccountId, Hbar, TransactionId, TransferTransaction } from "@hiero-ledger/sdk";
 import { encodeFunctionData, keccak256, toBytes } from "viem";
-import { canonical, MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { Mechanism, MethodDefinition, Network, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { canonical, MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { Mechanism, MethodDefinition, Network, PaymentRequirements, SettlementStore, VerifyContext } from "x402-typescript-core";
 import { amount, chainIds, entity, fail, hbar, parseTransaction, terms, transferIntent, verifySignatures } from "./codec.js";
 import type { HederaBody, HederaSigner } from "./codec.js";
 import { hederaContractAddress, hederaTokenAddress } from "./transport.js";

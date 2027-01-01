@@ -1,5 +1,5 @@
-import { ChargedOperationError, PaymentError, ResourceServer, parsePayment, toLegacyRequired } from "@x402-typescript/core";
-import type { ExecutionResult, PaymentPayload, PaymentRequired, RequiredMessage, Settlement } from "@x402-typescript/core";
+import { ChargedOperationError, PaymentError, ResourceServer, parsePayment, toLegacyRequired } from "x402-typescript-core";
+import type { ExecutionResult, PaymentPayload, PaymentRequired, RequiredMessage, Settlement } from "x402-typescript-core";
 import { headers } from "./client.js";
 import { bindHttpRequirements, httpRequestEvidence } from "./binding.js";
 import { decodeHeader, encodeHeader, jsonResponse, keepPrivate, mergeHeader } from "./wire.js";

@@ -1,10 +1,10 @@
 import {
   type Address, type Hex, encodeAbiParameters, keccak256, parseAbi, parseAbiParameters, stringToHex, zeroAddress,
 } from "viem";
-import { PaymentError, isObject, randomHex } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
-import { address, chainId, hex, uint } from "@x402-typescript/evm";
-import type { TypedMessage } from "@x402-typescript/evm";
+import { PaymentError, isObject, randomHex } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
+import { address, chainId, hex, uint } from "x402-typescript-evm";
+import type { TypedMessage } from "x402-typescript-evm";
 
 export const deployments = {
   v11: { escrow: "0xf96815976523E00e65Be8f34cA5e64b4f41EB19c", eip3009: "0x8612dfdc421f80336cd14E8EF9cb1E765dB5ab88",

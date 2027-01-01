@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/cardano",
+  "name": "x402-typescript-cardano",
   "version": "0.1.0",
   "description": "Cardano exact payments",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@emurgo/cardano-serialization-lib-nodejs": ">=15.0.3",
     "@harmoniclabs/uplc": ">=2.0.9",
     "@harmoniclabs/plutus-data": ">=2.1.1",

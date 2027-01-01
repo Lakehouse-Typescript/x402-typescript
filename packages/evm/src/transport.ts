@@ -3,8 +3,8 @@ import {
   decodeEventLog, encodeFunctionData, keccak256, nonceManager, parseAbi, parseTransaction,
 } from "viem";
 import { prepareTransactionRequest, sendTransaction } from "viem/actions";
-import { PaymentError, outcomeUnknown } from "@x402-typescript/core";
-import type { PaymentRequirements, ProofTransaction } from "@x402-typescript/core";
+import { PaymentError, outcomeUnknown } from "x402-typescript-core";
+import type { PaymentRequirements, ProofTransaction } from "x402-typescript-core";
 import type { ApprovalQuote, ApprovalTransaction, AtomicApprovalRelay } from "./gas.js";
 
 export interface TypedMessage {

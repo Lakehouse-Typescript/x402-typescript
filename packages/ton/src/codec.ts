@@ -2,8 +2,8 @@ import { Address, Cell, beginCell, contractAddress, internal, loadCommonMessageI
 import type { MessageRelaxed, Slice, StateInit } from "@ton/core";
 import { WalletContractV5R1 } from "@ton/ton";
 import { sign, signVerify } from "@ton/crypto";
-import { isAtomicAmount, PaymentError } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { isAtomicAmount, PaymentError } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 
 export function fail(reason: string): never { throw new PaymentError(reason); }
 export const globalIds: Readonly<Record<string, number>> = { "tvm:-239": -239, "tvm:-3": -3 };

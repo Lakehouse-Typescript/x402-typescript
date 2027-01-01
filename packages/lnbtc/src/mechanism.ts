@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   canonicalJcs, isObject, PaymentError,
-} from "@x402-typescript/core";
-import type { JsonObject, Mechanism, PaymentPayload, PaymentRequirements, ProofStore } from "@x402-typescript/core";
+} from "x402-typescript-core";
+import type { JsonObject, Mechanism, PaymentPayload, PaymentRequirements, ProofStore } from "x402-typescript-core";
 import { decodeBolt11, lightningPayee, type Bolt11Invoice, type LightningCurrency } from "./bolt11.js";
 
 export type LightningNetwork = "lnbtc:000000000019d6689c085ae165831e93" | "lnbtc:000000000933ea01ad0ee984209779ba";

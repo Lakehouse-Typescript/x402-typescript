@@ -1,8 +1,8 @@
 import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import type { KeyObject } from "node:crypto";
 import { gzipSync, inflateRawSync } from "node:zlib";
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 import { decodePrepared, malformed } from "./hash.js";
 
 export const hashingScheme = "HASHING_SCHEME_VERSION_V2";

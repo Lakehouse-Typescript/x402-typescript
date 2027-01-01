@@ -3,11 +3,11 @@ import {
 } from "viem";
 import {
   MemorySettlementStore, PaymentError, SentTransactions, canonical, isObject, randomHex, sha256, transactionProof,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import type {
   CreateContext, JsonObject, Mechanism, Network, PaymentContext, ProofNetwork, ProofStore, SettleContext, Settlement, SettlementStore,
   VerifyContext,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import {
   address, authorization, authorizationData, chainId, exactProxy, hex, nativeAsset, permit2,
   permitAuthorization, permitData, permitNonce, uint, upto3009Proxy, uptoNonce, uptoPermitProxy,

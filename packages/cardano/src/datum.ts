@@ -4,7 +4,7 @@ import type { CardanoUtxo } from "./codec.js";
 import { sameDatum } from "./script.js";
 import type { MasumiValidated } from "./masumi.js";
 import type { CardanoParameters } from "./transport.js";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 
 const bn = (v: bigint | number | string) => C.BigNum.from_str(String(v));
 const bytes = (v: string) => C.PlutusData.new_bytes(Buffer.from(v, "hex"));

@@ -1,7 +1,7 @@
 import { Account, Asset, FeeBumpTransaction, Keypair, Memo, Networks, Operation, StrKey, Transaction, TransactionBuilder } from "@stellar/stellar-sdk";
 import type { rpc } from "@stellar/stellar-sdk";
-import { PaymentError } from "@x402-typescript/core";
-import type { Network, PaymentRequirements, ProofNetwork, ProofTransaction } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
+import type { Network, PaymentRequirements, ProofNetwork, ProofTransaction } from "x402-typescript-core";
 
 export interface StellarInstrumentSigner {
   address: string;

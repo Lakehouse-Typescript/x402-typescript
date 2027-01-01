@@ -1,12 +1,12 @@
 import { type Address, type ContractFunctionRevertedError, type Hex, keccak256, zeroAddress } from "viem";
-import { MemorySettlementStore, PaymentError, SentTransactions, canonical, errorCode, isObject, sha256 } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, SentTransactions, canonical, errorCode, isObject, sha256 } from "x402-typescript-core";
 import type {
   CreateContext, JsonObject, Mechanism, Network, PaymentPayload, PaymentRequirements, Settlement, SettlementStore, SettleContext, VerifyContext,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import {
   address, authorization, authorizationData, chainId, hex, isMined, permit2, permitNonce, uint, viemError,
-} from "@x402-typescript/evm";
-import type { ContractCall, EvmSigner, EvmTransport } from "@x402-typescript/evm";
+} from "x402-typescript-evm";
+import type { ContractCall, EvmSigner, EvmTransport } from "x402-typescript-evm";
 import {
   type PaymentInfo, type Terms, authorizerData, checkInfo, checkSalt, contractInfo, eq, escrowAbi, escrowV10Abi,
   fail, freshSalt, infoHash, makeInfo, parseInfo, permitTransfer, readTerms, revertReasons,

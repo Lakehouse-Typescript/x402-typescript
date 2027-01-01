@@ -2,7 +2,7 @@ import {
   PaymentError, ResourceServer, canonical, errorCode, isObject, parsePayment, randomHex, sha256,
   type ExecutionOptions, type ExecutionResult, type FacilitatorPort, type PaymentMessage,
   type PaymentRequired, type PaymentRequirements, type Settlement, type VerifyResult,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import { batchError, batchId, batchTerms, parseBatchAuthorization, parseBatchConfig, parseBatchVoucher,
   signBatchVoucher, type BatchChannelConfig, type BatchVoucher } from "./batch-codec.js";
 import { publicKey, u64 } from "./codec.js";

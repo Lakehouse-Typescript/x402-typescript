@@ -3,11 +3,11 @@ import {
 } from "xrpl";
 import {
   canonical, compareAmounts, isObject, PaymentError, ResourceServer,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import type {
   CreateContext, ExecutionOptions, ExecutionResult, Mechanism, Network, PaymentMessage, PaymentRequired,
   PaymentRequirements, SettleContext, Settlement, VerifyContext,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import { channelTerms, classic, currency, decodeBlob, drops, exactTerms, fail, hex, invoice,
   issuedAmount, networkId, uint32, verifyClaim } from "./codec.js";
 import { MemoryXrplSettlementStore } from "./store.js";

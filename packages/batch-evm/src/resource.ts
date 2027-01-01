@@ -1,7 +1,7 @@
-import { PaymentError, ResourceServer, isAtomicAmount, isObject, parsePayment } from "@x402-typescript/core";
+import { PaymentError, ResourceServer, isAtomicAmount, isObject, parsePayment } from "x402-typescript-core";
 import type {
   ExecutionOptions, ExecutionResult, FacilitatorPort, PaymentMessage, PaymentRequired,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import type { Address } from "viem";
 import { batchContract, parseConfig, parseVoucher, u128 } from "./codec.js";
 import { leaving, noteRefund } from "./storage.js";

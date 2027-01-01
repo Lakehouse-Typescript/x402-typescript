@@ -1,6 +1,6 @@
 import { createPrivateKey, createPublicKey, randomBytes, sign, verify } from "node:crypto";
 import { blake2b } from "@noble/hashes/blake2.js";
-import { isObject, PaymentError } from "@x402-typescript/core";
+import { isObject, PaymentError } from "x402-typescript-core";
 
 export type AttoNetwork = "atto:live" | "atto:beta" | "atto:dev" | "atto:local";
 export type NativeNetwork = "LIVE" | "BETA" | "DEV" | "LOCAL";

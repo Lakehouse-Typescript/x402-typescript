@@ -1,6 +1,6 @@
 import * as codec from "./codec.js";
 import * as native from "./mechanism.js";
-import type { Mechanism, Network, PaymentRequirements, SettlementStore } from "@x402-typescript/core";
+import type { Mechanism, Network, PaymentRequirements, SettlementStore } from "x402-typescript-core";
 import type { AptosTransport } from "./transport.js";
 
 export * from "./transport.js";

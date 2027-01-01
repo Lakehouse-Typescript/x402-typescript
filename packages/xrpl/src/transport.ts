@@ -1,7 +1,7 @@
 import {
   type Client, type SubmittableTransaction, type Transaction, Wallet, hashes, rippleTimeToUnixTime, xrpToDrops,
 } from "xrpl";
-import { compareAmounts, isDecimalAmount, isObject } from "@x402-typescript/core";
+import { compareAmounts, isDecimalAmount, isObject } from "x402-typescript-core";
 import { currency, decodeBlob, drops, fail, hex, uint32 } from "./codec.js";
 
 export interface XrplLedger {

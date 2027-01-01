@@ -1,7 +1,7 @@
 import * as C from "@emurgo/cardano-serialization-lib-nodejs";
 import { createHash } from "node:crypto";
-import { canonical, MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentRequirements, SettleContext, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { canonical, MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { Mechanism, Network, PaymentRequirements, SettleContext, SettlementStore, VerifyContext } from "x402-typescript-core";
 import {
   addAmounts, address, cardanoTerms, fail, makeValue, networkInfo, parseCardanoTx, paymentKey, reference,
   utxoAmounts, valueAmounts,

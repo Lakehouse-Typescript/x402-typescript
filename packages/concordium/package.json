@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/concordium",
+  "name": "x402-typescript-concordium",
   "version": "0.1.0",
   "description": "Concordium sponsored exact payments",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@concordium/web-sdk": ">=12.1.1"
   },
   "private": true

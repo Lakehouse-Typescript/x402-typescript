@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/near-intents",
+  "name": "x402-typescript-near-intents",
   "version": "0.1.0",
   "description": "NEAR Intents exact-output payment delivery",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0"
+    "x402-typescript-core": ">=0.1.0"
   },
   "private": true
 }

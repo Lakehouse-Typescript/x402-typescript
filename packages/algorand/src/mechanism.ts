@@ -3,8 +3,8 @@ import {
   encodeAddress, makeAssetTransferTxnWithSuggestedParamsFromObject, makePaymentTxnWithSuggestedParamsFromObject, signTransaction,
 } from "algosdk";
 import type { SuggestedParams, Transaction } from "algosdk";
-import { MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "x402-typescript-core";
 import { address, base64, decodeGroup, fail, genesis, networkFor, same, terms } from "./codec.js";
 import type { AlgorandTransport } from "./transport.js";
 

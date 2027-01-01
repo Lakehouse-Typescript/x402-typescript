@@ -4,14 +4,14 @@ import {
 } from "viem";
 import {
   MemorySettlementStore, PaymentError, SentTransactions, canonical, errorCode, isAtomicAmount, isObject, outcomeUnknown, randomHex, sha256,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import type {
   CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, Settlement, SettlementStore, SettleContext, VerifyContext, VerifyResult,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import {
   address, authorizationData, chainId, hex, isMined, permit2, permitNonce, uint,
-} from "@x402-typescript/evm";
-import type { ContractCall, EvmSigner, EvmTransport, TypedMessage } from "@x402-typescript/evm";
+} from "x402-typescript-evm";
+import type { ContractCall, EvmSigner, EvmTransport, TypedMessage } from "x402-typescript-evm";
 import {
   batchAbi, batchContract, batchDomain, channelId, checkConfig, claimData, depositNonce, depositWitness,
   eq, erc3009Collector, fail, parseConfig, parseVoucher, permit2Collector, refundData, u128, voucherData,

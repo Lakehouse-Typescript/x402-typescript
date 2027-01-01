@@ -1,6 +1,6 @@
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { MemorySettlementStore, PaymentError, randomHex } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentRequirements, SettleContext, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, randomHex } from "x402-typescript-core";
+import type { Mechanism, Network, PaymentRequirements, SettleContext, SettlementStore, VerifyContext } from "x402-typescript-core";
 import { address, casperAccount, casperExactDigest, casperUptoDigest, fail, hex, uint, verifyCasperSignature } from "./crypto.js";
 import type { CasperAuthorization, CasperAuthorizationSigner, CasperPermit } from "./crypto.js";
 import { casperAllowanceKey, casperBalanceKey, casperNonceKey, casperStateKey } from "./chain.js";

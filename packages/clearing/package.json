@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/clearing",
+  "name": "x402-typescript-clearing",
   "version": "0.1.0",
   "description": "Base clearing payments and receipts",
   "keywords": [
@@ -44,9 +44,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
-    "@x402-typescript/evm": ">=0.1.0",
-    "@x402-typescript/storage": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
+    "x402-typescript-evm": ">=0.1.0",
+    "x402-typescript-storage": ">=0.1.0",
     "viem": ">=2.38.0"
   },
   "private": true

@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/core",
+  "name": "x402-typescript-core",
   "version": "0.1.0",
   "description": "Transport-independent x402 protocol, client, resource server and facilitator",
   "keywords": [

@@ -1,7 +1,7 @@
 import { constants, createHash, sign, verify } from "node:crypto";
 import type { KeyObject } from "node:crypto";
-import { PaymentError } from "@x402-typescript/core";
-import type { JsonObject, ProofStore } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
+import type { JsonObject, ProofStore } from "x402-typescript-core";
 
 export type SignatureAlgorithm = "ed25519" | "ecdsa-p256-sha256" | "rsa-pss-sha512";
 export interface SignatureComponent { name: string; request?: boolean }

@@ -1,6 +1,6 @@
 import { isValidStructTag, normalizeStructTag, normalizeSuiAddress } from "@mysten/sui/utils";
-import { isAtomicAmount, PaymentError } from "@x402-typescript/core";
-import type { PaymentRequirements } from "@x402-typescript/core";
+import { isAtomicAmount, PaymentError } from "x402-typescript-core";
+import type { PaymentRequirements } from "x402-typescript-core";
 import type { Transaction } from "@mysten/sui/transactions";
 
 export const SUI = normalizeStructTag("0x2::sui::SUI");

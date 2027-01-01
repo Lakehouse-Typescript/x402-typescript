@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/xrpl",
+  "name": "x402-typescript-xrpl",
   "version": "0.1.0",
   "description": "XRPL exact and upto payment mechanisms",
   "keywords": [
@@ -54,8 +54,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
-    "@x402-typescript/storage": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
+    "x402-typescript-storage": ">=0.1.0",
     "xrpl": ">=6.0.0"
   },
   "private": true

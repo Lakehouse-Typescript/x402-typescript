@@ -2,8 +2,8 @@ import {
   type Address, type Hex, type PublicClient, decodeEventLog, decodeFunctionResult, encodeFunctionData, parseAbi,
   toEventSelector, toHex, zeroAddress,
 } from "viem";
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { ContractCall } from "@x402-typescript/evm";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { ContractCall } from "x402-typescript-evm";
 import { type PaymentInfo, eq, fail } from "./codec.js";
 
 export interface OperatorCollectExpectation {

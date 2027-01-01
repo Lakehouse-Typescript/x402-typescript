@@ -8,7 +8,7 @@ export * from "./http-signatures.js";
 
 import { validateIdentifier } from "./identifier.js";
 import { validateBuilderEcho } from "./builder.js";
-import type { PaymentPayload, PaymentRequired } from "@x402-typescript/core";
+import type { PaymentPayload, PaymentRequired } from "x402-typescript-core";
 
 export function validateExtensions(required: PaymentRequired, payment: PaymentPayload): void {
   validateIdentifier(required, payment);

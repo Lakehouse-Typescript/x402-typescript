@@ -3,7 +3,7 @@ import type { Types } from "tronweb";
 import { recoverAddress, serializeSignature } from "viem";
 import type { Hex } from "viem";
 import { privateKeyToAccount, sign } from "viem/accounts";
-import { isObject } from "@x402-typescript/core";
+import { isObject } from "x402-typescript-core";
 import { evmHex, fail, hex, tronAddress, tronHex } from "./codec.js";
 import type { TronCall, TronTypedData } from "./codec.js";
 

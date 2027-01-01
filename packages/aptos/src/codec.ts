@@ -5,8 +5,8 @@ import {
 } from "@aptos-labs/ts-sdk";
 import type { AccountAuthenticator } from "@aptos-labs/ts-sdk";
 import { sha3_256 } from "@noble/hashes/sha3.js";
-import { isAtomicAmount, PaymentError } from "@x402-typescript/core";
-import type { PaymentRequirements } from "@x402-typescript/core";
+import { isAtomicAmount, PaymentError } from "x402-typescript-core";
+import type { PaymentRequirements } from "x402-typescript-core";
 
 export function fail(reason: string): never {
   throw new PaymentError("invalid_exact_aptos_payload_" + reason);

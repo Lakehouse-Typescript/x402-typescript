@@ -7,10 +7,10 @@ import {
   createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction,
   associatedTokenAddress, hasTransferFee, mintDecimals,
 } from "./token.js";
-import { PaymentError, isObject, randomHex, sha256 } from "@x402-typescript/core";
+import { PaymentError, isObject, randomHex, sha256 } from "x402-typescript-core";
 import type {
   CreateContext, Mechanism, Network, PaymentRequirements, ProofStore, Settlement, SettlementStore, SettleContext, VerifyContext,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import { broadcast, landed, solanaSettlementStore } from "./settlement.js";
 import { Buffer } from "buffer";
 import bs58 from "bs58";

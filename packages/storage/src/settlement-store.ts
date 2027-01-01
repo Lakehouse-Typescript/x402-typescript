@@ -1,5 +1,5 @@
-import { randomHex } from "@x402-typescript/core";
-import type { SettlementStore } from "@x402-typescript/core";
+import { randomHex } from "x402-typescript-core";
+import type { SettlementStore } from "x402-typescript-core";
 import { JsonFileStore } from "./json-file-store.js";
 
 type Entry = { token: string; until: number; pending: boolean; reference?: string };

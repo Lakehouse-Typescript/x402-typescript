@@ -1,5 +1,5 @@
-import { randomHex } from "@x402-typescript/core";
-import { JsonFileStore } from "@x402-typescript/storage";
+import { randomHex } from "x402-typescript-core";
+import { JsonFileStore } from "x402-typescript-storage";
 import type { XrplSettlementStore } from "./store.js";
 
 interface RecordEntry { token: string; last: number }

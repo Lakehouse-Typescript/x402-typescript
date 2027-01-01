@@ -1,7 +1,7 @@
 import { Address, SendMode, beginCell, external, internal, storeMessage } from "@ton/core";
 import type { Cell, StateInit } from "@ton/core";
-import { MemorySettlementStore, PaymentError, isObject } from "@x402-typescript/core";
-import type { Mechanism, Network, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, isObject } from "x402-typescript-core";
+import type { Mechanism, Network, SettlementStore, VerifyContext } from "x402-typescript-core";
 import {
   boc, checkOutgoing, fail, globalIds, internalTransferOpcode, jettonTransfer, parseJettonTransfer, parseSettlement,
   raw, samePayload, signedParts, terms, tonKeySigner, validWalletId, verifySignature, verifyWalletInit, w5CodeHash, walletData, wrapSigned,

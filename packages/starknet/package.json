@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/starknet",
+  "name": "x402-typescript-starknet",
   "version": "0.1.0",
   "description": "Starknet exact payment mechanisms",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "starknet": ">=11.14.2"
   },
   "private": true

@@ -1,5 +1,5 @@
-import { MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { Mechanism, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { Mechanism, PaymentRequirements, SettlementStore, VerifyContext } from "x402-typescript-core";
 import {
   ATTO_MAX, attoBlockHash, attoPublicKey, attoValidWork, decimal, fail, generateAttoWork, inspectAttoTransaction, nativeNetwork,
   type AttoBlock, type AttoNetwork, type AttoSigner, type AttoTransaction, type NativeNetwork,

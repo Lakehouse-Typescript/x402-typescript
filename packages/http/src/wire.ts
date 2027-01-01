@@ -1,4 +1,4 @@
-import { PaymentError, canonical } from "@x402-typescript/core";
+import { PaymentError, canonical } from "x402-typescript-core";
 
 const defaultLimit = 131_072;
 

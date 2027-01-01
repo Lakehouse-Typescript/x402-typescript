@@ -2,8 +2,8 @@ import { KeyPair, PublicKey } from "@near-js/crypto";
 import { actionCreators, createTransaction, DelegateAction, encodeDelegateAction, encodeSignedDelegate,
   encodeTransaction, Signature, SignedDelegate, SignedTransaction } from "@near-js/transactions";
 import { baseDecode, baseEncode } from "@near-js/utils";
-import { MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "x402-typescript-core";
 import { accountId, base64, decodeDelegate, digest, fail, transferArgs, unbase64, unsigned, verifyDelegate } from "./codec.js";
 import { NearRpcError } from "./transport.js";
 import type { NearTransport } from "./transport.js";

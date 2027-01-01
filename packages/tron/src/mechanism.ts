@@ -1,5 +1,5 @@
-import { MemorySettlementStore, PaymentError, randomHex } from "@x402-typescript/core";
-import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, randomHex } from "x402-typescript-core";
+import type { Mechanism, Network, PaymentRequirements, SettlementStore, VerifyContext } from "x402-typescript-core";
 import type { Hex } from "viem";
 import {
   abi, authorization, authorizationData, call, deployments, evmHex, fail, hex, nonce, permit, permitData,

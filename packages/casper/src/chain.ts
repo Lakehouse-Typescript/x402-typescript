@@ -1,8 +1,8 @@
 import { Args, CLTypeUInt8, CLValue, ContractCallBuilder, Key, PrivateKey, PublicKey } from "casper-js-sdk";
 import { blake2b } from "@noble/hashes/blake2.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { Network } from "@x402-typescript/core";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { Network } from "x402-typescript-core";
 import { address, fail, hex, uint } from "./crypto.js";
 import type { CasperAuthorization, CasperPermit, CasperSigningKey } from "./crypto.js";
 

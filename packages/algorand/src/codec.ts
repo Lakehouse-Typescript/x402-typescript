@@ -1,8 +1,8 @@
 import {
   SignedTransaction, decodeAddress, decodeSignedTransaction, decodeUnsignedTransaction, encodeMsgpack, encodeUnsignedTransaction,
 } from "algosdk";
-import { isAtomicAmount, PaymentError } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { isAtomicAmount, PaymentError } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 
 export function fail(reason: string): never { throw new PaymentError("invalid_exact_algorand_" + reason); }
 export function same(a: Uint8Array | undefined, b: Uint8Array | undefined): boolean {

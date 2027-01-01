@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { JsonFileStore } from "@x402-typescript/storage";
+import { JsonFileStore } from "x402-typescript-storage";
 
 export interface ClearingRecord {
   status: "leased" | "parked" | "settled";

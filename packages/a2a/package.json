@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/a2a",
+  "name": "x402-typescript-a2a",
   "version": "0.1.0",
   "description": "A2A payment transport",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0"
+    "x402-typescript-core": ">=0.1.0"
   },
   "private": true
 }

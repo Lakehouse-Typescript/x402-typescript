@@ -1,7 +1,7 @@
 import { lib } from "@keetanetwork/keetanet-client";
 import type { Client, UserClient } from "@keetanetwork/keetanet-client";
-import { MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { Mechanism, Network, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { Mechanism, Network, SettlementStore, VerifyContext } from "x402-typescript-core";
 import { account, checkBlock, decodeBlock, encode, fail, terms } from "./codec.js";
 import { MemoryKeetaSubmissionLock } from "./lock.js";
 import type { KeetaSubmissionLock } from "./lock.js";

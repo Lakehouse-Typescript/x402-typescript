@@ -1,7 +1,7 @@
-import { ChargedOperationError, PaymentClient, ResourceServer, errorCode, isObject, parseLegacySettlement, parsePayment, parseRequired } from "@x402-typescript/core";
+import { ChargedOperationError, PaymentClient, ResourceServer, errorCode, isObject, parseLegacySettlement, parsePayment, parseRequired } from "x402-typescript-core";
 import type {
   ExecutionResult, JsonObject, PaymentMessage, PaymentPayload, PaymentRequired, PaymentRequirements, RequiredMessage, Settlement,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 
 export const extensionUri = "https://github.com/google-a2a/a2a-x402/v0.1";
 

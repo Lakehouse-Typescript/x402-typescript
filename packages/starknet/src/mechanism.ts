@@ -1,5 +1,5 @@
-import { MemorySettlementStore, PaymentError, isObject, randomHex, sha256 } from "@x402-typescript/core";
-import type { Mechanism, Network, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { MemorySettlementStore, PaymentError, isObject, randomHex, sha256 } from "x402-typescript-core";
+import type { Mechanism, Network, SettlementStore, VerifyContext } from "x402-typescript-core";
 import {
   address, anyCaller, chains, execution, fail, felt, messageHash, parseOutside, signature, terms, transferEvent, typed, validSignature,
 } from "./codec.js";

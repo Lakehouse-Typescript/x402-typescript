@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/hedera",
+  "name": "x402-typescript-hedera",
   "version": "0.1.0",
   "description": "Hedera exact payments",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@hiero-ledger/sdk": ">=2.91.0",
     "@hiero-ledger/proto": ">=2.32.1",
     "viem": ">=2.38.0"

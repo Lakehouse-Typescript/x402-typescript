@@ -2,9 +2,9 @@ import {
   ComputeBudgetProgram, type AccountInfo, type Connection, type MessageV0, type PublicKey,
   TransactionInstruction, TransactionMessage, VersionedTransaction, type VersionedTransactionResponse,
 } from "@solana/web3.js";
-import { associatedTokenAddress, broadcast, landed, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@x402-typescript/solana";
-import type { SolanaSigner } from "@x402-typescript/solana";
-import { PaymentError, randomHex, type SettlementStore } from "@x402-typescript/core";
+import { associatedTokenAddress, broadcast, landed, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "x402-typescript-solana";
+import type { SolanaSigner } from "x402-typescript-solana";
+import { PaymentError, randomHex, type SettlementStore } from "x402-typescript-core";
 import { Buffer } from "buffer";
 import bs58 from "bs58";
 import nacl from "tweetnacl";

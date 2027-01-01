@@ -17,7 +17,7 @@ const dependencies = Object.fromEntries(Object.entries(suppliedDependencies).map
 }));
 mkdirSync(join(directory, "src"), { recursive: true });
 const manifest = {
-  name: `@x402-typescript/${name}`,
+  name: `x402-typescript-${name}`,
   private: true,
   version: "0.1.0",
   description,

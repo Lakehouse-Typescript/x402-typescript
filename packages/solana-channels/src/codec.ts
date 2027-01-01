@@ -2,8 +2,8 @@ import {
   PublicKey, SystemProgram, SYSVAR_INSTRUCTIONS_PUBKEY, SYSVAR_RENT_PUBKEY,
   TransactionInstruction, type AccountMeta,
 } from "@solana/web3.js";
-import { associatedTokenAddress, ASSOCIATED_TOKEN_PROGRAM_ID } from "@x402-typescript/solana";
-import { PaymentError, sha256 } from "@x402-typescript/core";
+import { associatedTokenAddress, ASSOCIATED_TOKEN_PROGRAM_ID } from "x402-typescript-solana";
+import { PaymentError, sha256 } from "x402-typescript-core";
 import { Buffer } from "buffer";
 
 export const CHANNEL_PROGRAM = new PublicKey("CHNLxYvVA28MJP9PrFuDXccuoGXAx7jBacfLEkahyGsX");

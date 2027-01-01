@@ -1,7 +1,7 @@
 import { type Address, type Hex, zeroAddress } from "viem";
-import { canonical, isObject, PaymentError } from "@x402-typescript/core";
-import type { CreateContext, Mechanism, Network, PaymentPayload, PaymentRequirements, Settlement, SettleContext, VerifyContext } from "@x402-typescript/core";
-import type { EvmSigner } from "@x402-typescript/evm";
+import { canonical, isObject, PaymentError } from "x402-typescript-core";
+import type { CreateContext, Mechanism, Network, PaymentPayload, PaymentRequirements, Settlement, SettleContext, VerifyContext } from "x402-typescript-core";
+import type { EvmSigner } from "x402-typescript-evm";
 import {
   type Credit, type Deployment, type Entry, type PayRequest, type State, addr, be, creditsRoot, decodeEntryReceipt,
   deployment, emptyRoot, equal, fields, h32, invalid, merkleRoot, nextState, payRequest, requestDigest,

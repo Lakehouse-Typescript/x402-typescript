@@ -3,8 +3,8 @@ import type { JsonWebKey, KeyObject } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
-import { PaymentError, isObject } from "@x402-typescript/core";
-import { readHttpSignatures, signHttpMessage, verifyHttpMessage } from "@x402-typescript/extensions";
+import { PaymentError, isObject } from "x402-typescript-core";
+import { readHttpSignatures, signHttpMessage, verifyHttpMessage } from "x402-typescript-extensions";
 
 export const directoryPath = "/.well-known/http-message-signatures-directory";
 const mediaType = "application/http-message-signatures-directory+json";

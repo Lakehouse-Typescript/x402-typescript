@@ -1,5 +1,5 @@
-import { PaymentClient, PaymentError, isNearIntents, isObject, matchesNearIntents, parseLegacySettlement, parseRequired, parseSettlement } from "@x402-typescript/core";
-import type { PaymentMessage, RequiredMessage, Settlement } from "@x402-typescript/core";
+import { PaymentClient, PaymentError, isNearIntents, isObject, matchesNearIntents, parseLegacySettlement, parseRequired, parseSettlement } from "x402-typescript-core";
+import type { PaymentMessage, RequiredMessage, Settlement } from "x402-typescript-core";
 import { requestScheduler, type HttpConcurrencyOptions } from "./concurrency.js";
 import { decodeHeader, encodeHeader, readJson } from "./wire.js";
 import { verifyHttpChallenge } from "./binding.js";

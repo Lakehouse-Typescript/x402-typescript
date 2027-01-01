@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/atto",
+  "name": "x402-typescript-atto",
   "version": "0.1.0",
   "description": "Native Atto exact payments",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@noble/hashes": ">=2.0.0"
   },
   "private": true

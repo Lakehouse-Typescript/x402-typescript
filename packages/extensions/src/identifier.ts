@@ -1,5 +1,5 @@
-import { PaymentError, canonical, isObject, randomHex, sha256 } from "@x402-typescript/core";
-import type { JsonObject, PaymentPayload, PaymentRequired } from "@x402-typescript/core";
+import { PaymentError, canonical, isObject, randomHex, sha256 } from "x402-typescript-core";
+import type { JsonObject, PaymentPayload, PaymentRequired } from "x402-typescript-core";
 
 export function paymentIdentifier(required = false): JsonObject {
   return {

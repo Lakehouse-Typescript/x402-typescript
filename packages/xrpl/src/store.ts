@@ -1,4 +1,4 @@
-import { randomHex } from "@x402-typescript/core";
+import { randomHex } from "x402-typescript-core";
 
 export interface XrplSettlementStore {
   claim(key: string, currentLedger: number, lastLedger: number): Promise<string | undefined>;

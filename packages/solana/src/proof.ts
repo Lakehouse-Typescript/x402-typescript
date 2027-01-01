@@ -3,8 +3,8 @@ import {
 } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
-import { isObject, PaymentError } from "@x402-typescript/core";
-import type { Network, ProofNetwork, ProofTransaction, ProofTransfer } from "@x402-typescript/core";
+import { isObject, PaymentError } from "x402-typescript-core";
+import type { Network, ProofNetwork, ProofTransaction, ProofTransfer } from "x402-typescript-core";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, associatedTokenAddress,
   createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, mintDecimals } from "./token.js";
 import { broadcast } from "./settlement.js";

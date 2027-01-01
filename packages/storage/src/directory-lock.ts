@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, readdir, readlink, rename, rm, rmdir, unlink, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 
 export interface DirectoryLockOptions {
   /** How long to wait for the lock before giving up. */

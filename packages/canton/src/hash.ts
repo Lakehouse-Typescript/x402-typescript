@@ -3,7 +3,7 @@ import { PreparedTransaction } from "@canton-network/core-ledger-proto";
 import type {
   Create, DamlTransaction_Node, Exercise, Fetch, Identifier, Metadata, Value,
 } from "@canton-network/core-ledger-proto";
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 
 export function malformed(): never { throw new PaymentError("invalid_exact_canton_malformed_payload"); }
 const purpose = Buffer.from([0, 0, 0, 48]);

@@ -1,4 +1,4 @@
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 import { address, fail, nodeAddress } from "./codec.js";
 
 export interface AptosLedger {

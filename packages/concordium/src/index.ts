@@ -5,8 +5,8 @@ import {
   TransactionEventTag, TransactionHash, TransactionKindString, TransactionStatusEnum, TransactionSummaryType,
 } from "@concordium/web-sdk";
 import type { AccountInfo, AccountSigner, AccountTransactionSignature, ConcordiumGRPCClient, TokenTransfer } from "@concordium/web-sdk";
-import { canonical, isObject, MemorySettlementStore, PaymentError } from "@x402-typescript/core";
-import type { JsonObject, Mechanism, PaymentRequirements, SettlementStore, VerifyContext } from "@x402-typescript/core";
+import { canonical, isObject, MemorySettlementStore, PaymentError } from "x402-typescript-core";
+import type { JsonObject, Mechanism, PaymentRequirements, SettlementStore, VerifyContext } from "x402-typescript-core";
 
 export type ConcordiumClient = Pick<ConcordiumGRPCClient,
   "getConsensusStatus" | "getAccountInfo" | "getNextAccountNonce" | "getTokenInfo" | "sendTransaction" | "getBlockItemStatus"> &

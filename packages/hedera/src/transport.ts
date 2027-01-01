@@ -3,8 +3,8 @@ import {
   TransactionId, TransactionRecordQuery,
 } from "@hiero-ledger/sdk";
 import type { Client, Key, TransactionRecord } from "@hiero-ledger/sdk";
-import { isObject } from "@x402-typescript/core";
-import type { Network } from "@x402-typescript/core";
+import { isObject } from "x402-typescript-core";
+import type { Network } from "x402-typescript-core";
 import { chainIds, entity, fail, hbar } from "./codec.js";
 import type { HederaChange } from "./codec.js";
 

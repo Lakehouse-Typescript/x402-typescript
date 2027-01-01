@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/sui",
+  "name": "x402-typescript-sui",
   "version": "0.1.0",
   "description": "Sui exact payment mechanisms",
   "keywords": [
@@ -54,9 +54,9 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@mysten/sui": ">=3.2.0",
-    "@x402-typescript/storage": ">=0.1.0"
+    "x402-typescript-storage": ">=0.1.0"
   },
   "private": true
 }

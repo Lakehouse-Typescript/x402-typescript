@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { PaymentError, isAtomicAmount, isObject } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { PaymentError, isAtomicAmount, isObject } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 import { encodeFunctionData, parseAbi, recoverTypedDataAddress } from "viem";
 import type { Address, Hex } from "viem";
 

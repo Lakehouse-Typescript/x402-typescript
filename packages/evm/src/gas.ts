@@ -2,8 +2,8 @@ import {
   type Address, type Hex, decodeFunctionData, encodeFunctionData, parseAbi, parseSignature,
   parseTransaction, recoverTransactionAddress,
 } from "viem";
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { JsonObject, PaymentRequirements } from "@x402-typescript/core";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { JsonObject, PaymentRequirements } from "x402-typescript-core";
 import { address, domain, hex, permit2, uint } from "./encoding.js";
 import type { ContractCall, EvmSigner, EvmTransport, TypedMessage } from "./transport.js";
 

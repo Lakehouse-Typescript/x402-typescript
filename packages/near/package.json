@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/near",
+  "name": "x402-typescript-near",
   "version": "0.1.0",
   "description": "NEAR exact payment mechanisms",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@near-js/transactions": ">=2.5.1",
     "@near-js/crypto": ">=2.5.1",
     "@near-js/utils": ">=2.5.1"

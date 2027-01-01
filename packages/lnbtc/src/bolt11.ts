@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 
 export type LightningCurrency = "bc" | "tb";
 export interface Bolt11Invoice {

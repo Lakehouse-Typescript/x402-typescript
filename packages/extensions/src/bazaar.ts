@@ -1,10 +1,10 @@
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { PaymentError, isObject } from "@x402-typescript/core";
-import type { JsonObject, PaymentPayload, PaymentRequirements, ResourceInfo } from "@x402-typescript/core";
+import { PaymentError, isObject } from "x402-typescript-core";
+import type { JsonObject, PaymentPayload, PaymentRequirements, ResourceInfo } from "x402-typescript-core";
 
 const draft = "https://json-schema.org/draft/2020-12/schema";
-export { isValidServiceName, sanitizeTags, isValidIconUrl, sanitizeResourceServiceMetadata } from "@x402-typescript/core";
-import { sanitizeResourceServiceMetadata } from "@x402-typescript/core";
+export { isValidServiceName, sanitizeTags, isValidIconUrl, sanitizeResourceServiceMetadata } from "x402-typescript-core";
+import { sanitizeResourceServiceMetadata } from "x402-typescript-core";
 
 export function isValidRouteTemplate(value: unknown): value is string {
   if (typeof value !== "string" || !/^\/[a-zA-Z0-9_/:.\-~%]+$/.test(value)) return false;

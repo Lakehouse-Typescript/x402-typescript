@@ -1,6 +1,6 @@
 import { KeyType, PublicKey } from "@near-js/crypto";
 import { actionCreators, DelegateAction, encodeDelegateAction, encodeSignedDelegate, Signature, SignedDelegate } from "@near-js/transactions";
-import { PaymentError } from "@x402-typescript/core";
+import { PaymentError } from "x402-typescript-core";
 
 export function fail(reason: string): never { throw new PaymentError("invalid_exact_near_" + reason); }
 export function accountId(value: unknown): string {

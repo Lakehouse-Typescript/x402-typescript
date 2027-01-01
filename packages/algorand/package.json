@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/algorand",
+  "name": "x402-typescript-algorand",
   "version": "0.1.0",
   "description": "Algorand exact payment mechanisms",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "algosdk": ">=3.5.0"
   },
   "private": true

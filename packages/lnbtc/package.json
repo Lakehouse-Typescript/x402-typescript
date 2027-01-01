@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/lnbtc",
+  "name": "x402-typescript-lnbtc",
   "version": "0.1.0",
   "description": "Bitcoin Lightning BOLT11 exact payments",
   "keywords": [
@@ -44,7 +44,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "@noble/curves": ">=2.0.0"
   },
   "private": true

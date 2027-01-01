@@ -1,8 +1,8 @@
 import { createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, constants } from "node:crypto";
 import type { JsonWebKeyInput, KeyObject } from "node:crypto";
 import { recoverTypedDataAddress } from "viem";
-import { PaymentError, canonical, isNetwork, isObject, isAtomicAmount } from "@x402-typescript/core";
-import type { JsonObject, PaymentRequirements } from "@x402-typescript/core";
+import { PaymentError, canonical, isNetwork, isObject, isAtomicAmount } from "x402-typescript-core";
+import type { JsonObject, PaymentRequirements } from "x402-typescript-core";
 
 type JsonWebKey = JsonWebKeyInput["key"];
 

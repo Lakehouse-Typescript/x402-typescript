@@ -1,6 +1,6 @@
 import { lib } from "@keetanetwork/keetanet-client";
-import { isAtomicAmount, PaymentError } from "@x402-typescript/core";
-import type { PaymentRequirements } from "@x402-typescript/core";
+import { isAtomicAmount, PaymentError } from "x402-typescript-core";
+import type { PaymentRequirements } from "x402-typescript-core";
 
 export function fail(reason: string): never {
   throw new PaymentError("invalid_exact_keeta_payload_" + reason);

@@ -1,8 +1,8 @@
 import { proto } from "@hiero-ledger/proto";
 import { AccountId, KeyList, PrivateKey, PublicKey, TokenId } from "@hiero-ledger/sdk";
 import type { Key } from "@hiero-ledger/sdk";
-import { isAtomicAmount, PaymentError } from "@x402-typescript/core";
-import type { Network, PaymentRequirements } from "@x402-typescript/core";
+import { isAtomicAmount, PaymentError } from "x402-typescript-core";
+import type { Network, PaymentRequirements } from "x402-typescript-core";
 
 export function fail(code: string): never { throw new PaymentError(code); }
 export const chainIds: Readonly<Record<string, number>> = {

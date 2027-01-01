@@ -1,4 +1,4 @@
-import { isObject, PaymentError } from "@x402-typescript/core";
+import { isObject, PaymentError } from "x402-typescript-core";
 import { attoAddress, attoNativeJson, attoPublicKey, decimal, fail, nativeNetwork, type AttoNetwork, type AttoTransaction, type NativeNetwork } from "./codec.js";
 
 export interface AttoAccount {

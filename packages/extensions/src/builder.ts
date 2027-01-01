@@ -1,5 +1,5 @@
-import { PaymentError, isObject, mergeExtensions } from "@x402-typescript/core";
-import type { JsonObject, PaymentPayload, PaymentRequired } from "@x402-typescript/core";
+import { PaymentError, isObject, mergeExtensions } from "x402-typescript-core";
+import type { JsonObject, PaymentPayload, PaymentRequired } from "x402-typescript-core";
 
 const marker = "80218021802180218021802180218021";
 const pattern = /^[a-z0-9_]{1,32}$/;

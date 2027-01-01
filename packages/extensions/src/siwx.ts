@@ -2,8 +2,8 @@ import { bytesToHex, getAddress, verifyMessage } from "viem";
 import { createSiweMessage } from "viem/siwe";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
-import { PaymentError, canonical, isNetwork, isObject, randomHex } from "@x402-typescript/core";
-import type { JsonObject, Network } from "@x402-typescript/core";
+import { PaymentError, canonical, isNetwork, isObject, randomHex } from "x402-typescript-core";
+import type { JsonObject, Network } from "x402-typescript-core";
 
 export interface SignInChain { chainId: Network; type: "eip191" | "ed25519"; signatureScheme?: string }
 export interface SignInInfo {

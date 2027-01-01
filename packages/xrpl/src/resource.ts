@@ -1,7 +1,7 @@
-import { parsePayment, ResourceServer } from "@x402-typescript/core";
+import { parsePayment, ResourceServer } from "x402-typescript-core";
 import type {
   ExecutionOptions, ExecutionResult, FacilitatorPort, PaymentMessage, PaymentRequired,
-} from "@x402-typescript/core";
+} from "x402-typescript-core";
 import { hex } from "./codec.js";
 import { MemoryXrplSettlementStore } from "./store.js";
 import type { XrplSettlementStore } from "./store.js";

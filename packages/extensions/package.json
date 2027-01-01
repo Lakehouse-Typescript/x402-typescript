@@ -1,5 +1,5 @@
 {
-  "name": "@x402-typescript/extensions",
+  "name": "x402-typescript-extensions",
   "version": "0.1.0",
   "description": "Protocol extensions and signed artifacts",
   "keywords": [
@@ -54,7 +54,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@x402-typescript/core": ">=0.1.0",
+    "x402-typescript-core": ">=0.1.0",
     "ajv": ">=8.17.1",
     "viem": ">=2.38.0",
     "bs58": ">=6.0.0",

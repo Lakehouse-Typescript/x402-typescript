@@ -1,6 +1,6 @@
 import { type Connection, type PublicKey, type VersionedTransactionResponse } from "@solana/web3.js";
-import { MemorySettlementStore } from "@x402-typescript/core";
-import type { ProofStore, SettlementStore } from "@x402-typescript/core";
+import { MemorySettlementStore } from "x402-typescript-core";
+import type { ProofStore, SettlementStore } from "x402-typescript-core";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 
