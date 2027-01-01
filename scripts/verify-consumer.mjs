@@ -70,11 +70,13 @@ try {
     "--noUncheckedIndexedAccess", "--noEmit", "--skipLibCheck", "--types", "node",
     "test/types/sdk-adapters.mts"], { cwd: root, stdio: "inherit" });
   const adapterTypes = `
+    import type { CasperRpcOptions } from "x402-typescript/casper";
+    import type { ArtifactTrust } from "x402-typescript/extensions";
     import type { AptosOptions } from "x402-typescript/aptos";
     import type { KeetaOptions } from "x402-typescript/keeta";
     import type { StarknetOptions } from "x402-typescript/starknet";
     import type { TronRpcOptions } from "x402-typescript/tron";
-    export type Options = [AptosOptions, KeetaOptions, StarknetOptions, TronRpcOptions];
+    export type Options = [CasperRpcOptions, ArtifactTrust, AptosOptions, KeetaOptions, StarknetOptions, TronRpcOptions];
     // @ts-expect-error A wallet needs a signer in addition to its address.
     const signer: AptosOptions["signer"] = { address: "0x1" };
     // @ts-expect-error A network name alone cannot transport a payment.

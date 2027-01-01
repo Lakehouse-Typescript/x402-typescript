@@ -4,7 +4,6 @@ import { blake2b } from "@noble/hashes/blake2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import type { PrivateKey } from "casper-js-sdk";
 import { PaymentError } from "@x402-typescript/core";
 
 export function fail(reason: string): never { throw new PaymentError("invalid_casper_" + reason); }
@@ -103,6 +102,12 @@ export interface CasperAuthorizationSigner {
   signDigest(digest: Uint8Array): Uint8Array | Promise<Uint8Array>;
 }
 
-export function casperKeySigner(key: PrivateKey): CasperAuthorizationSigner {
+/** The signing methods used by both the buyer and the relayer. */
+export interface CasperSigningKey {
+  readonly publicKey: { toHex(): string };
+  signAndAddAlgorithmBytes(message: Uint8Array): Uint8Array;
+}
+
+export function casperKeySigner(key: CasperSigningKey): CasperAuthorizationSigner {
   return { publicKey: key.publicKey.toHex(), signDigest: (digest) => key.signAndAddAlgorithmBytes(digest) };
 }

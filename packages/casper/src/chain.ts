@@ -1,11 +1,10 @@
-import { Args, CLTypeUInt8, CLValue, ContractCallBuilder, Key, PublicKey } from "casper-js-sdk";
-import type { PrivateKey } from "casper-js-sdk";
+import { Args, CLTypeUInt8, CLValue, ContractCallBuilder, Key, PrivateKey, PublicKey } from "casper-js-sdk";
 import { blake2b } from "@noble/hashes/blake2.js";
 import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { PaymentError, isObject } from "@x402-typescript/core";
 import type { Network } from "@x402-typescript/core";
 import { address, fail, hex, uint } from "./crypto.js";
-import type { CasperAuthorization, CasperPermit } from "./crypto.js";
+import type { CasperAuthorization, CasperPermit, CasperSigningKey } from "./crypto.js";
 
 export interface CasperSnapshot {
   network: Network;
@@ -87,8 +86,20 @@ function bytesValue(value: string, length?: number) {
   return CLValue.newCLList(CLTypeUInt8, [...bytes].map((byte) => CLValue.newCLUint8(byte)));
 }
 
+// Preserve native keys and the SDK argument checks performed by Transaction.sign.
+function sdkSigningKey(signer: CasperSigningKey): PrivateKey {
+  if (signer instanceof PrivateKey) {
+    return signer;
+  }
+  const adapter: Pick<PrivateKey, "publicKey" | "signAndAddAlgorithmBytes"> = {
+    publicKey: PublicKey.fromHex(signer.publicKey.toHex()),
+    signAndAddAlgorithmBytes: (message) => signer.signAndAddAlgorithmBytes(message),
+  };
+  return adapter as PrivateKey;
+}
+
 export function buildCasperTransaction(
-  network: Network, signer: PrivateKey, call: CasperCall, paymentMotes = 5_000_000_000, ttlMs = 120_000,
+  network: Network, signer: CasperSigningKey, call: CasperCall, paymentMotes = 5_000_000_000, ttlMs = 120_000,
 ): CasperPrepared {
   const match = /^casper:([-a-zA-Z0-9_]{1,32})$/.exec(network);
   if (!match || !Number.isSafeInteger(paymentMotes) || paymentMotes < 1 ||
@@ -122,9 +133,10 @@ export function buildCasperTransaction(
     entry = "approve";
     args = { spender: keyValue(address(call.spender, "01")), amount: CLValue.newCLUInt256(uint(call.amount).toString()) };
   }
-  const tx = new ContractCallBuilder().from(signer.publicKey).chainName(match[1]!).byPackageHash(target)
+  const key = sdkSigningKey(signer);
+  const tx = new ContractCallBuilder().from(key.publicKey).chainName(match[1]!).byPackageHash(target)
     .entryPoint(entry).runtimeArgs(Args.fromMap(args)).payment(paymentMotes).ttl(ttlMs).build();
-  tx.sign(signer);
+  tx.sign(key);
   if (!tx.validate()) return fail("transaction");
   return { hash: tx.hash.toHex(), transaction: { Version1: tx.toJSON() } };
 }
@@ -207,7 +219,7 @@ export interface CasperRpcOptions {
   network: Network;
   url: string;
   speculativeUrl?: string;
-  relayer?: PrivateKey;
+  relayer?: CasperSigningKey;
   paymentMotes?: number;
   ttlMs?: number;
   timeoutMs?: number;
@@ -236,7 +248,10 @@ export class CasperRpc implements CasperChain {
     this.timeout = options.timeoutMs ?? 15_000;
     if (!Number.isSafeInteger(this.timeout) || this.timeout < 1) fail("configuration");
     this.fetcher = options.fetch ?? fetch;
-    if (options.relayer) this.relayerAddress = "00" + options.relayer.publicKey.accountHash().toHex().toLowerCase();
+    if (options.relayer) {
+      const { publicKey } = sdkSigningKey(options.relayer);
+      this.relayerAddress = "00" + publicKey.accountHash().toHex().toLowerCase();
+    }
   }
 
   private async rpc(method: string, params: RecordValue, url = this.url): Promise<RecordValue> {

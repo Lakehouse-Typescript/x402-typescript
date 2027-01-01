@@ -26,6 +26,11 @@ export interface ProofTransaction {
   submittedBy?: string;
 }
 
+export interface ProofSubmission {
+  transactionId: string;
+  payer: string;
+}
+
 export interface ProofNetwork {
   network: Network;
   modes: readonly ProofMode[];
@@ -34,7 +39,7 @@ export interface ProofNetwork {
   canonicalMemo?(value: string): string;
   requiresMemo?: boolean;
   canonicalAsset(value: string): string;
-  submit?(requirements: PaymentRequirements, commitment?: string): Promise<{ transactionId: string; payer: string }>;
+  submit?(requirements: PaymentRequirements, commitment?: string): Promise<ProofSubmission>;
   sign?(bytes: Uint8Array): Promise<string>;
   verifySignature?(payer: string, bytes: Uint8Array, signature: string): Promise<boolean>;
   instrumentExpiry?(requirements: PaymentRequirements): Promise<number | undefined>;
@@ -70,7 +75,7 @@ export async function sha256(bytes: Uint8Array<ArrayBuffer>): Promise<string> {
 export function proofBinding(
   requirements: PaymentRequirements,
   network: Pick<ProofNetwork, "canonicalAddress" | "canonicalAsset" | "canonicalTransaction">,
-  identity?: { transactionId: string; payer: string },
+  identity?: ProofSubmission,
 ): Uint8Array<ArrayBuffer> {
   const requestHash = requirements.extra?.requestHash;
   const profile = requirements.extra?.requestBindingProfile;

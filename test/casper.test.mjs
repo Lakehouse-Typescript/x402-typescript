@@ -365,3 +365,15 @@ test("Casper completes a pending purchase on retry and reports the amount that w
     assert.equal(calls.submits, 1);
   }
 });
+
+test("Casper accepts an adapter with just the public key and signing operation", () => {
+  const key = {
+    publicKey: { toHex: () => relayer.publicKey.toHex() },
+    signAndAddAlgorithmBytes: (message) => relayer.signAndAddAlgorithmBytes(message),
+  };
+  const rpc = new CasperRpc({ network, url: "https://example.test", relayer: key });
+  assert.equal(rpc.relayerAddress, facilitatorAddress);
+  const call = { kind: "approve", asset, spender: "01" + permit2, amount: "1" };
+  const prepared = buildCasperTransaction(network, key, call);
+  assert.equal(Transaction.fromJSON(prepared.transaction).validate(), true);
+});
