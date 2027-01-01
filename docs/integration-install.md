@@ -10,7 +10,7 @@ Run the check in the project where you installed the package. Both short names a
 npx x402 doctor evm x402-typescript/solana
 ```
 
-The command resolves SDK imports locally and leaves your installation unchanged. It prints one install command for missing packages. Run that command, then repeat the check. Exit status `0` means the SDK imports resolve, `1` means an import is missing, and `2` indicates a usage error. Test network access and credentials separately.
+The command resolves SDK imports locally and leaves your installation unchanged. It prints one install command for any packages you need. Run that command, then repeat the check. Exit status `0` means the SDK imports resolve, `1` means at least one SDK import needs installation, and `2` indicates a usage error. Test network access and credentials separately.
 
 ## SDKs by integration
 
