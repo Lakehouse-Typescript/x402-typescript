@@ -137,6 +137,7 @@ export function lightningExact(options: LightningOptions): Mechanism {
       if (decoded.paymentHash !== hash(preimage)) return invalid("invoice_decode_failed");
       return { ...req, extra: { ...req.extra, invoice: encoded } };
     },
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.payer) return invalid("payer_unavailable");
       const req = context.requirements, expected = terms(req, true);
@@ -144,9 +145,14 @@ export function lightningExact(options: LightningOptions): Mechanism {
         return invalid("request_binding");
       }
       const encoded = req.extra!.invoice as string, decoded = invoice(req, encoded, "client");
+      context.reportSubmission?.("pending");
       const result = await options.payer.pay({ network: options.network, invoice: encoded, amountMsat: req.amount });
       if (result.status === "in_flight") return error("exact_lnbtc_payment_in_flight");
-      if (result.status !== "paid") return error("exact_lnbtc_payment_not_paid");
+      if (result.status !== "paid") {
+        if (result.status === "failed") { context.reportSubmission?.("unpaid"); }
+        return error("exact_lnbtc_payment_not_paid");
+      }
+      context.reportSubmission?.("paid");
       if (result.invoice !== encoded) return invalid("payer_invoice_mismatch");
       if (result.paymentHash !== decoded.paymentHash) return invalid("payer_payment_hash_mismatch");
       if (result.amountMsat !== req.amount) return invalid("payer_amount_mismatch");

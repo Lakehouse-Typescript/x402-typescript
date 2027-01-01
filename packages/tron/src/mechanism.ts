@@ -159,6 +159,7 @@ export function tronExact(options: TronOptions): Mechanism {
     errorCodes: { method: "invalid_exact_tron_asset_transfer_method" },
     methods: { tip3009: { defaultFlow: "authorization", flows: ["authorization"] }, permit2: { defaultFlow: "authorization", flows: ["authorization"] } },
     ...(options.signer ? { signerAddresses: [options.signer.address] } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const req = context.requirements, t = terms(req, options.network), signer = options.signer, from = tronHex(signer.address);

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PaymentClient, PaymentFacilitator, ResourceServer, spendLimits } from "x402-typescript/core";
+import { PaymentClient, PaymentFacilitator, ResourceServer, SpendBudget, spendLimits } from "x402-typescript/core";
 import { paymentHandler, wrapFetch, readRequired } from "x402-typescript/http";
 import { nearIntents, OneClickHttp } from "x402-typescript/near-intents";
 
@@ -15,7 +15,7 @@ const address = (value) => {
   return value;
 };
 
-function setup(policy = () => true) {
+function setup(policy = () => true, budget) {
   const state = { submits: 0, quotes: 0, status: "SUCCESS", request: null, quote: null, txState: "final", amountOut: "100",
     amount: "110", now: 1_800_000_000, before: 0, after: 0, claims: new Set(), retained: 0, down: false };
   const proof = { network: networkId, modes: ["instrument"], canonicalAddress: address,
@@ -51,7 +51,7 @@ function setup(policy = () => true) {
     ...config,
   } }), [networkId]);
   const facilitator = serve();
-  const client = new PaymentClient({ policy }).register(nearIntents({ network: proof, now: () => state.now,
+  const client = new PaymentClient({ policy, budget }).register(nearIntents({ network: proof, now: () => state.now,
     client: { refundTo: "refund", beforeDeposit: async () => { state.before++; },
       afterDeposit: async () => { state.after++; } } }));
   const server = new ResourceServer(facilitator).register(nearIntents({ network: proof, now: () => state.now }));
@@ -123,11 +123,13 @@ test("HTTP rechecks spending limits before funding a quote", async () => {
   assert.deepEqual(challenges.map((response) => response.bodyUsed), [true, true]);
   assert.equal(state.submits, 0);
   assert.equal(state.quotes, 1);
-  const good = setup(spendLimits([{ network: networkId, asset: "USDC", maximum: "120" }]));
+  const budget = new SpendBudget([{ network: networkId, asset: "USDC", maximum: "110" }]);
+  const good = setup(spendLimits([{ network: networkId, asset: "USDC", maximum: "120" }]), budget);
   const goodHandler = paymentHandler(good.server, () => challenge, () => new Response("secret"));
   const response = await wrapFetch(good.client, { fetch: goodHandler })(resource.url);
   assert.equal(await response.text(), "secret");
   assert.equal(good.state.submits, 1); assert.equal(good.state.quotes, 1);
+  assert.deepEqual(budget.balance(networkId, "USDC"), { available: "0", reserved: "0", committed: "110" });
 });
 
 test("1Click HTTP uses authenticated endpoints and caches token metadata", async () => {

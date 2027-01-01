@@ -119,6 +119,8 @@ export interface CreateContext extends PaymentContext {
   extensions?: JsonObject;
   version: 1 | 2;
   verifiedRequestBindings?: readonly { profile: string; hash: string }[];
+  /** Report "pending" before submitting funds, then a definitive outcome if known. */
+  reportSubmission?: (status: "pending" | "paid" | "unpaid") => void;
 }
 
 export interface CreatedPayment {
@@ -171,6 +173,8 @@ export interface Mechanism {
   /** Resource servers call this before anything else happens. It refuses payloads that only the server may send to the facilitator. */
   validateClientPayload?(payload: JsonObject): void;
   prepareRequired?(requirements: PaymentRequirements): Promise<PaymentRequirements>;
+  /** True when create only prepares a payload or reports every submission through reportSubmission. */
+  tracksSubmission?: boolean;
   create?(context: CreateContext): Promise<CreatedPayment>;
   prepareSettlement?(context: SettleContext): PaymentPayload | Promise<PaymentPayload>;
   verify?(context: VerifyContext): Promise<VerifyResult>;

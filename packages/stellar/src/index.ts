@@ -254,6 +254,7 @@ export function stellarExact(options: StellarOptions): Mechanism {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization"] } },
     ...(options.feePayer ? { signerAddresses: [options.feePayer.address], supportedExtra: { default: { areFeesSponsored: true } } } : {}),
+    tracksSubmission: true,
     create,
     async verify(context) {
       const checked = await offline(context);

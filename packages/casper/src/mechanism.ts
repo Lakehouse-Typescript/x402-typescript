@@ -275,6 +275,7 @@ function makeCasper(options: CasperOptions, deployment?: CasperDeployment): Mech
     methods: { default: { defaultFlow: "authorization", flows: ["authorization"] } },
     ...(options.chain.relayerAddress ? { signerAddresses: [options.chain.relayerAddress],
       ...(pinned ? { supportedExtra: { default: { facilitatorAddress: options.chain.relayerAddress } } } : {}) } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const t = requirements(context.requirements, options.network, scheme, maximum), signer = options.signer;

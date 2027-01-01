@@ -320,6 +320,7 @@ export function solanaExact(options: SolanaOptions): Mechanism {
     supportedExtra: { default: { ...(sponsor ? { feePayer: sponsor.address.toBase58() } : {}), maxSplits, ataCreationSponsored: sponsored, transactionVersions: [0] } },
     ...(sponsor ? { signerAddresses: [sponsor.address.toBase58()] } : {}),
     dynamicExtra: ["recentBlockhash", "lastValidBlockHeight"],
+    tracksSubmission: true,
     create, verify, settle,
   };
 }

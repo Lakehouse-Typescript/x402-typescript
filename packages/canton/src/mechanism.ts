@@ -154,6 +154,7 @@ export function cantonExact(options: CantonOptions): Mechanism {
       if (payment.accepted.scheme !== "exact" || requirements.scheme !== "exact") return cantonError("unsupported_scheme");
       if (payment.accepted.network !== requirements.network || requirements.network !== options.network) return cantonError("invalid_network");
     },
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.signer || !options.registry) return cantonError("wallet_unavailable");
       const t = cantonTerms(context.requirements, options.network), signer = options.signer, payer = party(signer.party);

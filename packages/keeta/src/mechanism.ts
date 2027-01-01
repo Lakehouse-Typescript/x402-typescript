@@ -98,6 +98,7 @@ export function keetaExact(options: KeetaOptions): Mechanism {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization", "upfront"] } },
     ...(sponsors.length ? { signerAddresses: sponsors.map((sponsor) => sponsor.address) } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.buyer?.signer) return fail("wallet_unavailable");
       const t = terms(context.requirements, options.network, maximum);

@@ -351,6 +351,7 @@ export async function clearingMechanism(options: ClearingOptions): Promise<Clear
   return { deployment: d, reconcile, scheme: "clearing", network: d.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "upfront", flows: ["upfront"] } },
     supportedExtra: { default: { operator: d.operator, feeAccount: d.feeAccount } },
+    tracksSubmission: true,
     ...(options.signer ? { create } : {}), verify, settle, acceptSettlement,
     async validateSettlement(context, result) {
       try { await receipt(context.requirements, await check(context.requirements, context.payment.payload), result); }

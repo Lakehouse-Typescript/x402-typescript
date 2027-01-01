@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { PaymentClient, PaymentFacilitator, ResourceServer } from "x402-typescript/core";
+import { PaymentClient, PaymentFacilitator, ResourceServer, SpendBudget } from "x402-typescript/core";
 import { decodeBolt11, lightningExact } from "x402-typescript/lnbtc";
 import { httpRequestHash, paymentHandler, wrapFetch } from "x402-typescript/http";
 import { mcpRequestHash, mcpTool, wrapMcpClient } from "x402-typescript/mcp";
@@ -168,6 +168,22 @@ async function challenged(state) {
   const challenge = await state.server.prepareRequired(state.server.required(bound)), req = challenge.accepts[0];
   return { challenge, req, bindings: [{ profile: "http:1", hash: req.extra.requestHash }] };
 }
+test("Lightning budgets follow the payer outcome even when creation throws", async () => {
+  const { challenge, bindings } = await challenged(setup());
+  for (const [status, available, reserved, committed] of [
+    ["failed", "25000", "0", "0"], ["in_flight", "0", "25000", "0"], ["paid", "0", "0", "25000"],
+  ]) {
+    const budget = new SpendBudget([{ network, asset: "BTC", maximum: "25000" }]);
+    const client = new PaymentClient({ policy: () => true, budget }).register(lightningExact({
+      network, now: () => time, payer: { async pay({ invoice, amountMsat }) {
+        return { status, invoice, amountMsat, paymentHash: decodeBolt11(invoice).paymentHash };
+      } },
+    }));
+    await assert.rejects(client.create(challenge, bindings), /payment_not_paid|payment_in_flight|preimage_required/);
+    assert.deepEqual(budget.balance(network, "BTC"), { available, reserved, committed });
+  }
+});
+
 test("Lightning verifies signatures before descriptions and names each failure", async () => {
   const state = setup(), { challenge, req, bindings } = await challenged(state), payment = await state.client.create(challenge, bindings);
   const preimage = Buffer.alloc(32, 1), p = tag("p", sha(preimage)), secretTag = tag("s", Buffer.alloc(32, 9));

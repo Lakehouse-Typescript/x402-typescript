@@ -542,6 +542,7 @@ export function solanaBatch(options: SolanaBatchOptions): Mechanism {
       ...(options.delegatedReceiver ? { receiverAuthorizer: options.delegatedReceiver.toBase58() } : {}) } },
     ...(sponsor ? { signerAddresses: [sponsor.address.toBase58()] } : {}),
     dynamicExtra: redemptionHints, errorCodes: { flow: "invalid_batch_settlement_svm_payment_flow" },
+    tracksSubmission: true,
     create, verify, prepareSettlement: prepare, settle, acceptSettlement,
   };
 }

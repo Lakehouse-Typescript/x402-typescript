@@ -167,6 +167,7 @@ export function nearExact(options: NearOptions): Mechanism {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization", "upfront"] } },
     ...(relayAccount ? { signerAddresses: [relayAccount] } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const t = terms(context.requirements, options.network), signer = options.signer;

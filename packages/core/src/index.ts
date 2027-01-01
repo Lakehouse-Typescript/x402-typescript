@@ -5,6 +5,7 @@ export * from "./metadata.js";
 export * from "./legacy.js";
 export * from "./registry.js";
 export * from "./client.js";
+export * from "./budget.js";
 export * from "./facilitator.js";
 export * from "./resource.js";
 export * from "./proof.js";

@@ -267,6 +267,7 @@ export function suiExact(options: SuiOptions): Mechanism {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization", "upfront"] } },
     ...(sponsorAddress ? { signerAddresses: [sponsorAddress], supportedExtra: { default: { feePayer: sponsorAddress, maxGasBudget: String(ceiling) } } } : {}),
+    tracksSubmission: true,
     create,
     async verify(context) {
       const checked = await offline(context);

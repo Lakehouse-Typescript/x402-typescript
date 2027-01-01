@@ -434,6 +434,7 @@ export function authCaptureEvm(options: AuthCaptureOptions): Mechanism {
     ...(Object.keys(supportedExtra).length ? { supportedExtra: { eip3009: supportedExtra, permit2: supportedExtra } } : {}),
     // Captures, voids, and refunds are the merchant's to order. Signing one for a buyer would give the payment back.
     validateClientPayload: (payload) => { if (payload.type !== undefined) return fail("payload_type"); },
+    tracksSubmission: true,
     create, prepareSettlement: prepare, verify, settle,
     deferSettlement: (context) => deferred(context, "ready"), cancelSettlement: (context) => deferred(context, "cancelled") };
 }

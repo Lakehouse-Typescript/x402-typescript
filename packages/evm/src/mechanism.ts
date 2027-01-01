@@ -401,6 +401,7 @@ export function evmMechanism(options: EvmOptions): Mechanism {
     ...(proof ? { "transaction-proof": { defaultFlow: "upfront" as const, flows: ["upfront" as const] } } : {}),
   };
   return {
+    tracksSubmission: true,
     scheme, network: options.network, defaultMethod: upto ? "permit2" : "eip3009", methods, create, verify, settle,
     ...(upto ? { errorCodes: { method: "invalid_upto_evm_unsupported_asset_transfer_method", amount: "invalid_upto_evm_payload_settlement_exceeds_amount" } } : {}),
     ...(options.transport?.sender ? { signerAddresses: [options.transport.sender] } : {}),

@@ -552,6 +552,7 @@ export function batchEvm(options: BatchOptions): Mechanism {
         ...(options.managed.delegatedRefund ? { delegatedRefund: true } : {}) } : {}),
     }])),
     ...(options.transport?.sender ? { signerAddresses: [options.transport.sender] } : {}),
+    tracksSubmission: true,
     create, verify, settle, prepareSettlement: prepare,
   };
 }

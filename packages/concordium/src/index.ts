@@ -259,6 +259,7 @@ export function concordiumExact(options: ConcordiumOptions): Mechanism {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization", "upfront"] } },
     ...(sponsorAddress ? { signerAddresses: [sponsorAddress.toString()], supportedExtra: { default: { feePayer: sponsorAddress.toString() } } } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.sender) return fail("wallet_unavailable");
       const t = terms(context.requirements, options.network), sender = address(options.sender.address);

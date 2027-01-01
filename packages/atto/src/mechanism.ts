@@ -90,6 +90,7 @@ export function attoExact(options: AttoOptions): Mechanism {
   return {
     scheme: "exact", network: options.network, defaultMethod: "native",
     methods: { native: { defaultFlow: "authorization", flows: ["authorization"] } },
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const amount = requirements(context.requirements, options.network), signer = options.signer;

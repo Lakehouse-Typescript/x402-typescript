@@ -280,6 +280,7 @@ export function cardanoExact(options: CardanoOptions): Mechanism {
       script: { defaultFlow: "authorization", flows: ["authorization"] }, masumi: { defaultFlow: "authorization", flows: ["authorization"] } },
     supportedExtra: { default: { assetTransferMethods: ["default", "script", "masumi"], areFeesSponsored: false,
       l1Confirmations: { minimum: options.allowMempool ? -1 : 0, maximum: 20 } } },
+    tracksSubmission: true,
     create: build,
     async verify(context) {
       const c = await checked(context), ref = await store.reference(c.key);

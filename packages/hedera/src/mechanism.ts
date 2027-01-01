@@ -225,6 +225,7 @@ export function hederaExact(options: HederaOptions): Mechanism {
       ...(executors.length ? { transferExecutor: { executors } } : {}),
     },
     ...(feePayer ? { signerAddresses: [feePayer] } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2) return fail("invalid_x402_version");
       const t = terms(context.requirements, network);

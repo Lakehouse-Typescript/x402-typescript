@@ -1,4 +1,4 @@
-import { PaymentClient, PaymentError, isNearIntents, isObject, matchesNearIntents, parseLegacySettlement, parseRequired, parseSettlement } from "x402-typescript-core";
+import { type PaymentClient, PaymentError, isNearIntents, isObject, matchesNearIntents, parseLegacySettlement, parseRequired, parseSettlement } from "x402-typescript-core";
 import type { PaymentMessage, RequiredMessage, Settlement } from "x402-typescript-core";
 import { requestScheduler, type HttpConcurrencyOptions } from "./concurrency.js";
 import { decodeHeader, encodeHeader, readJson } from "./wire.js";
@@ -88,7 +88,27 @@ export interface FetchOptions extends HttpConcurrencyOptions {
 export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): typeof globalThis.fetch {
   const fetcher = options.fetch ?? globalThis.fetch;
   const schedule = requestScheduler(options);
-  const send = (request: Request) => schedule ? schedule(request.url, request.signal, () => fetcher(request)) : fetcher(request);
+  const send = (request: Request, dispatch = () => fetcher(request)) =>
+    schedule ? schedule(request.url, request.signal, dispatch) : dispatch();
+  async function sendPayment(retry: Request, payment: PaymentMessage) {
+    let dispatched = false;
+    try {
+      const outgoing = new Headers(retry.headers);
+      outgoing.delete(headers.signature);
+      outgoing.delete(headers.legacySignature);
+      outgoing.set(payment.x402Version === 1 ? headers.legacySignature : headers.signature, encodeHeader(payment));
+      // Following a redirect would send the payment elsewhere.
+      let request = new Request(retry.clone(), { headers: outgoing, redirect: "manual" });
+      if (options.signRequest) { request = await options.signRequest(request, payment); }
+      return await send(request, () => {
+        dispatched = true;
+        return fetcher(request);
+      });
+    } catch (error) {
+      if (!dispatched) { client.discardUnsent(payment); }
+      throw error;
+    }
+  }
   return async (input, init) => {
     const request = new Request(input, init);
     const original = request.clone();
@@ -103,14 +123,7 @@ export function wrapFetch(client: PaymentClient, options: FetchOptions = {}): ty
         ? [{ profile: "http:1", hash: item.extra.requestHash }] : []) : [];
     let payment = await client.create(required, bindings);
     for (let step = 0; ; step++) {
-      const outgoing = new Headers(retry.headers);
-      outgoing.delete(headers.signature);
-      outgoing.delete(headers.legacySignature);
-      outgoing.set(payment.x402Version === 1 ? headers.legacySignature : headers.signature, encodeHeader(payment));
-      // A redirect is returned to the caller. Following it would send the payment elsewhere, and failing would lose the receipt.
-      let outgoingRequest = new Request(retry.clone(), { headers: outgoing, redirect: "manual" });
-      if (options.signRequest) outgoingRequest = await options.signRequest(outgoingRequest, payment);
-      const paid = await send(outgoingRequest);
+      const paid = await sendPayment(retry, payment);
       if (step === 0 && paid.status === 402 && payment.x402Version === 2 &&
           payment.payload.type === "quote" && isNearIntents(payment.accepted)) {
         const quotePayment = payment;

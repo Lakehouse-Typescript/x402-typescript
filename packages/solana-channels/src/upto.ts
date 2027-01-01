@@ -262,6 +262,7 @@ export function solanaUpto(options: SolanaUptoOptions): Mechanism {
       ...(options.delegatedSigner ? { receiverAuthorizer: options.delegatedSigner.address.toBase58() } : {}), transactionVersions: [0] } },
     dynamicExtra: challengeHints, errorCodes: { amount: "invalid_upto_svm_payload_settlement_exceeds_amount" },
     ...(sponsor ? { signerAddresses: [sponsor.address.toBase58()] } : {}),
+    tracksSubmission: true,
     create, prepareSettlement: prepare, verify, settle,
   };
 }

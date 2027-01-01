@@ -136,15 +136,17 @@ export function transactionProof(options: ProofOptions): Mechanism {
     proofBinding(requirements, network);
     return selected as ProofMode;
   }
-  async function create({ requirements }: CreateContext): Promise<{ payload: JsonObject }> {
+  async function create({ requirements, reportSubmission }: CreateContext): Promise<{ payload: JsonObject }> {
     const selected = mode(requirements);
     if (!network.submit) throw new PaymentError("payment_wallet_unavailable");
     if (selected === "commitment") {
       const secret = randomHex();
       const digest = await commitment(requirements, network, secret);
+      reportSubmission?.("pending");
       const result = await network.submit(requirements, digest);
       return { payload: { transactionId: network.canonicalTransaction(result.transactionId), secret } };
     }
+    reportSubmission?.("pending");
     const result = await network.submit(requirements);
     const transactionId = network.canonicalTransaction(result.transactionId);
     if (selected === "instrument") return { payload: { transactionId } };
@@ -212,6 +214,7 @@ export function transactionProof(options: ProofOptions): Mechanism {
     scheme: "exact", network: network.network, defaultMethod: "transaction-proof",
     methods: { "transaction-proof": { defaultFlow: "upfront", flows: ["upfront"] } },
     supportedExtra: { "transaction-proof": { "transaction-proof": { bindingModes: [...network.modes], maxTimeoutSeconds } } },
+    tracksSubmission: true,
     create,
     async verify(context: VerifyContext) {
       const result = await assess(context, false);

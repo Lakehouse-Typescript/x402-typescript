@@ -19,7 +19,24 @@ JS
 
 Return `undefined` from the route function to serve a request for free. The handler runs after the payment is verified. The payment settles only when the handler answers with a status below 400.
 
-The spend limit applies to each payment. Use a policy function to enforce a budget over time.
+The `spendLimits` policy applies to each payment. To cap the total across concurrent requests, share a `SpendBudget` among clients in one process.
+
+```ts
+import { PaymentClient, SpendBudget, spendLimits } from "x402-typescript/core";
+
+const token = { network: "eip155:84532", asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" };
+const budget = new SpendBudget([{ ...token, maximum: "3000" }]);
+const client = new PaymentClient({
+  policy: spendLimits([{ ...token, maximum: "1000" }]),
+  budget,
+});
+```
+
+The client reserves the advertised amount before creation. A confirmed payment commits the full authorized amount, including for metered payments. A confirmed refusal before submission restores the balance. Check `budget.balance(network, asset)` for available, reserved and committed amounts. A fresh budget starts a new accounting period.
+
+Use `client.reservationFor(payment)` with the original message or inspect `budget.unresolved` after a lost response. Match the attempt to the wallet or provider record. Call `commit()` for a confirmed payment and `release()` only for confirmed non-payment. Keep uncertain amounts held. Persist your accounting separately when sharing limits across processes or restarts.
+
+Custom mechanisms that only prepare a payload can set `tracksSubmission: true`. Mechanisms that submit funds during creation can set the same flag and call `context.reportSubmission?.("pending")` immediately before submission, followed by `"paid"` or `"unpaid"` once confirmed. The client holds the amount for reconciliation when a mechanism with unknown submission behavior throws.
 
 ## Packages
 

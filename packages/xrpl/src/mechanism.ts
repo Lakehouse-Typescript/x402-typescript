@@ -294,6 +294,7 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
           CancelAfter: unixTimeToRippleTime((current.closeTime + req.maxTimeoutSeconds + landingMargin + 60) * 1000) },
         current, source.sequence, await fee(), req.maxTimeoutSeconds);
         const blob = await sign(signer, tx);
+        context.reportSubmission?.("pending");
         const result = await options.transport.submit(blob, Number((tx as unknown as Record<string, unknown>).LastLedgerSequence));
         if (result.state !== "success" || result.hash.toUpperCase() !== hashes.hashSignedTx(blob).toUpperCase()) {
           throw new PaymentError("channel_open_pending", hashes.hashSignedTx(blob));
@@ -458,6 +459,7 @@ export function xrplMechanism(options: XrplOptions): Mechanism {
       sequence: { defaultFlow: "authorization", flows: ["authorization"] },
       ticketSequence: { defaultFlow: "authorization", flows: ["authorization"] },
     } : { default: { defaultFlow: "authorization", flows: ["authorization"] } },
+    tracksSubmission: true,
     create: scheme === "exact" ? exactCreate : uptoCreate,
     verify: (context) => guarded(() => verify(context)), settle: (context) => guarded(() => settle(context)),
     ...(scheme === "upto" ? { prepareSettlement: prepare, errorCodes: { amount: "invalid_upto_xrpl_payload_settlement_exceeds_amount" } } : {}),

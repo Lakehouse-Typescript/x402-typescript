@@ -122,6 +122,7 @@ export function cloudflareBatch(options: CloudflareOptions = {}): Mechanism {
   const storeKey = (id: string) => "cloudflare:402:" + id;
   return {
     scheme: "batch-settlement", network: cloudflareNetwork, defaultMethod, methods,
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2) return fail("invalid_x402_version");
       terms(context.requirements);

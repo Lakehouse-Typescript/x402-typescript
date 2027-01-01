@@ -177,6 +177,7 @@ export function starknetExact(options: StarknetOptions): Mechanism {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization"] } },
     ...(executorAddress ? { signerAddresses: [executorAddress], supportedExtra: { default: { feePayer: executorAddress } } } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const t = terms(context.requirements, options.network, margin), payer = address(options.signer.address);

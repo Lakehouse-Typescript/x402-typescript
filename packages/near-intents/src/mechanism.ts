@@ -306,6 +306,7 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
     if (req.extra.depositMemo !== undefined && !network.canonicalMemo) return invalid();
     proofBinding(req, network);
     await client.beforeDeposit?.(req);
+    context.reportSubmission?.("pending");
     const sent = await network.submit(req);
     const transactionId = network.canonicalTransaction(sent.transactionId);
     await client.afterDeposit?.(transactionId, req);
@@ -318,6 +319,7 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
     supportedExtra: { "transaction-proof": {
       "transaction-proof": { bindingModes: ["instrument"] }, "near-intents": { slippageTolerance: limits },
     } },
+    tracksSubmission: true,
     create,
     async settle(context) {
       const resource = resourceUrl(context.payment.resource?.url);

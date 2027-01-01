@@ -1,5 +1,7 @@
 import { withoutBatchCorrection } from "./corrections.js";
+import type { SpendBudget, SpendReservation } from "./budget.js";
 import { PaymentError } from "./errors.js";
+import { isNearIntents } from "./near-intents.js";
 import { LegacyNetworks, legacyResource, normalizeLegacyRequirements, toLegacyPayment } from "./legacy.js";
 import { MechanismRegistry } from "./registry.js";
 import { canonical, compareAmounts, equalRequirements, isObject, isPaymentAmount, parseRequired } from "./validation.js";
@@ -11,6 +13,7 @@ export type PaymentPolicy = (context: Readonly<CreateContext>) => boolean | Prom
 
 export interface ClientOptions {
   policy: PaymentPolicy;
+  budget?: SpendBudget;
   legacyNetworks?: LegacyNetworks;
   onCreated?: (payment: PaymentMessage) => void | Promise<void>;
   enrichExtensions?: (extensions: JsonObject, context: CreateContext) => JsonObject | Promise<JsonObject>;
@@ -35,6 +38,7 @@ export function mergeExtensions(original: JsonObject, additions: JsonObject): Js
 export class PaymentClient {
   readonly registry = new MechanismRegistry();
   private readonly networks: LegacyNetworks;
+  private readonly reservations = new WeakMap<PaymentMessage, { reservation: SpendReservation; canDiscard: boolean }>();
 
   constructor(private readonly options: ClientOptions) {
     this.networks = options.legacyNetworks ?? new LegacyNetworks();
@@ -45,16 +49,33 @@ export class PaymentClient {
     return this;
   }
 
+  /** The reservation for the original message returned by create, separate from its wire representation. */
+  reservationFor(payment: PaymentMessage): SpendReservation | undefined {
+    return this.reservations.get(payment)?.reservation;
+  }
+
+  /** Called by a transport that discarded a prepared payload before sending it. */
+  discardUnsent(payment: PaymentMessage): void {
+    const entry = this.reservations.get(payment);
+    if (entry?.canDiscard) { entry.reservation.release(); }
+  }
+
   async acceptSettlement(payment: PaymentMessage, settlement: Settlement): Promise<boolean> {
-    if (payment.x402Version !== 2) return true;
-    try {
-      const { mechanism } = this.registry.resolve(payment.accepted);
-      await mechanism.acceptSettlement?.(payment, settlement);
-      return true;
-    } catch (error) {
-      await this.options.onReceiptError?.(error, payment, settlement);
-      return false;
+    if (payment.x402Version === 2) {
+      try {
+        const { mechanism } = this.registry.resolve(payment.accepted);
+        await mechanism.acceptSettlement?.(payment, settlement);
+      } catch (error) {
+        await this.options.onReceiptError?.(error, payment, settlement);
+        return false;
+      }
     }
+    const reservation = this.reservationFor(payment);
+    if (reservation && settlement.success && settlement.network === reservation.network &&
+        (settlement.asset === undefined || settlement.asset === reservation.asset)) {
+      reservation.commit();
+    }
+    return true;
   }
 
   /**
@@ -112,7 +133,28 @@ export class PaymentClient {
     candidates.sort((a, b) => Number(a.context.flow !== "authorization") - Number(b.context.flow !== "authorization"));
     for (const { context, mechanism } of candidates) {
       if (!await this.options.policy(context)) continue;
-      const created = await mechanism.create!(context);
+      const reservation = this.options.budget?.reserve(context.requirements, context.resource.url);
+      if (this.options.budget && !reservation) { continue; }
+      return this.createPayment(context, mechanism, reservation);
+    }
+    throw new PaymentError("no_acceptable_payment");
+  }
+
+  private async createPayment(
+    context: CreateContext, mechanism: Mechanism, reservation?: SpendReservation,
+  ): Promise<PaymentMessage> {
+    let mayHavePaid = !mechanism.tracksSubmission;
+    try {
+      const created = await mechanism.create!(reservation ? {
+        ...context,
+        reportSubmission(status) {
+          mayHavePaid = status !== "unpaid";
+          if (status === "paid") { reservation.commit(); }
+        },
+      } : context);
+      if (reservation && !mayHavePaid && created.payload.type === "quote" && isNearIntents(context.requirements)) {
+        reservation.release();
+      }
       let extensions = mergeExtensions(context.extensions ?? {}, created.extensions ?? {});
       if (this.options.enrichExtensions) {
         const additions = await this.options.enrichExtensions(structuredClone(extensions), context);
@@ -125,11 +167,21 @@ export class PaymentClient {
         payload: created.payload,
         ...(Object.keys(extensions).length ? { extensions } : {}),
       };
-      const result = required.x402Version === 1 ? toLegacyPayment(payment, this.networks) : payment;
+      const result = context.version === 1 ? toLegacyPayment(payment, this.networks) : payment;
+      if (reservation) {
+        this.reservations.set(result, { reservation, canDiscard: !mayHavePaid && !this.options.onCreated });
+        // Once a callback or caller has the payload it can be used even if a later step throws.
+        reservation.unresolved();
+      }
       await this.options.onCreated?.(result);
       return result;
+    } catch (error) {
+      if (reservation?.state === "reserved") {
+        if (mayHavePaid) { reservation.unresolved(); }
+        else { reservation.release(); }
+      }
+      throw error;
     }
-    throw new PaymentError("no_acceptable_payment");
   }
 }
 

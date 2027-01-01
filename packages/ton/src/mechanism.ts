@@ -213,6 +213,7 @@ export function tonExact(options: TonOptions): Mechanism {
     scheme: "exact", network: options.network, defaultMethod: "default",
     methods: { default: { defaultFlow: "authorization", flows: ["authorization"] } },
     ...(relayAddress ? { signerAddresses: [raw(relayAddress)], supportedExtra: { default: { areFeesSponsored: true } } } : {}),
+    tracksSubmission: true,
     async create(context) {
       if (context.version !== 2 || !options.signer) return fail("wallet_unavailable");
       const t = terms(context.requirements, options.network), signer = options.signer, payer = signer.wallet.address;
