@@ -59,7 +59,7 @@ After building, run either benchmark locally.
 
 ## Run your own facilitator
 
-The [EVM example](../examples/evm/README.md) runs a paid endpoint, a facilitator in the same process, and a client on a test network. Configure its environment variables, then run these commands in separate terminals.
+The [EVM example](https://github.com/Lakehouse-Typescript/x402-typescript/blob/main/examples/evm/README.md) runs a paid endpoint, a facilitator in the same process, and a client on a test network. Configure its environment variables, then run these commands in separate terminals.
 
 ```sh
 node examples/evm/server.mjs
