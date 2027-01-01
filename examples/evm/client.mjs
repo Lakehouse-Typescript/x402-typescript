@@ -1,12 +1,16 @@
-import { PaymentClient, spendLimits } from "x402-typescript/core";
+import { PaymentClient, SpendBudget, spendLimits } from "x402-typescript/core";
 import { evmMechanism, viemSigner } from "x402-typescript/evm";
 import { wrapFetch } from "x402-typescript/http";
 import { privateKeyToAccount } from "viem/accounts";
 import { required } from "./config.mjs";
 
 const network = required("EVM_NETWORK");
+const token = { network, asset: required("EVM_TOKEN") };
+const maximum = required("EVM_AMOUNT");
+const budget = new SpendBudget([{ ...token, maximum: process.env.EVM_BUDGET ?? maximum }]);
 const client = new PaymentClient({
-  policy: spendLimits([{ network, asset: required("EVM_TOKEN"), maximum: required("EVM_AMOUNT") }]),
+  policy: spendLimits([{ ...token, maximum }]),
+  budget,
 }).register(evmMechanism({ network, signer: viemSigner(privateKeyToAccount(required("EVM_CLIENT_KEY"))) }));
 
 const fetchPaid = wrapFetch(client);

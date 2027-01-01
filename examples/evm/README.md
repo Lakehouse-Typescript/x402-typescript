@@ -16,6 +16,7 @@ Set these environment variables in the server terminal.
 | `EVM_TOKEN_VERSION` | EIP-712 token version |
 | `EVM_PAY_TO` | Merchant payout address |
 | `EVM_AMOUNT` | Price in token atomic units |
+| `EVM_BUDGET` | Optional total for the client process in atomic units. Defaults to one payment. |
 
 Run `node examples/evm/server.mjs`. In a second terminal set `EVM_NETWORK`, `EVM_TOKEN`, `EVM_AMOUNT`, and `EVM_CLIENT_KEY` to a funded client key, then run `node examples/evm/client.mjs`. The client defaults to `http://127.0.0.1:3000/paid`. Set `EVM_RESOURCE_URL` to change it.
 

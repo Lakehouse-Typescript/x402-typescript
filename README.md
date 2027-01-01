@@ -61,20 +61,23 @@ The HTTP 402 response quotes the price in the `Payment-Required` header. This re
 ## Pay for a request
 
 <details>
-<summary>Authorize a testnet payment with a per-request limit</summary>
+<summary>Authorize a testnet payment with a per-request limit and shared budget</summary>
 
 Use a dedicated Base Sepolia test account funded with test USDC. Set `CLIENT_KEY` through your local secret manager. Save this as `client.mts`. Running `node --experimental-strip-types client.mts` authorizes a testnet payment.
 
 ```ts
-import { PaymentClient, spendLimits } from "x402-typescript/core";
+import { PaymentClient, SpendBudget, spendLimits } from "x402-typescript/core";
 import { evmMechanism, viemSigner } from "x402-typescript/evm";
 import { wrapFetch } from "x402-typescript/http";
 import { privateKeyToAccount } from "viem/accounts";
 
 const network = "eip155:84532";
 const account = privateKeyToAccount(process.env.CLIENT_KEY as `0x${string}`);
+const token = { network, asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e" };
+const budget = new SpendBudget([{ ...token, maximum: "3000" }]);
 const client = new PaymentClient({
-  policy: spendLimits([{ network, asset: "0x036CbD53842c5426634e7929541eC2318f3dCF7e", maximum: "1000" }]),
+  policy: spendLimits([{ ...token, maximum: "1000" }]),
+  budget,
 }).register(evmMechanism({ network, signer: viemSigner(account) }));
 
 const fetchPaid = wrapFetch(client, {
@@ -84,7 +87,7 @@ const response = await fetchPaid("http://127.0.0.1:3000/weather");
 console.log(await response.json());
 ```
 
-The client limits each payment to 1,000 atomic units and prints the settlement transaction and weather report. Press Ctrl+C in the server terminal to finish.
+The client limits each payment to 1,000 atomic units. Reuse the same `budget` across clients in this process to cap concurrent spending at 3,000 units. The example prints the settlement transaction and weather report. Press Ctrl+C in the server terminal to finish.
 
 </details>
 
