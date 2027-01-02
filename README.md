@@ -1,4 +1,4 @@
-# x402 TypeScript
+# x402 TypeScript - Send and accept payments for HTTP API calls
 
 Add a price to an HTTP endpoint or pay for a request with Fetch. The server replies with HTTP 402 and its payment terms. A facilitator verifies and settles the payment.
 

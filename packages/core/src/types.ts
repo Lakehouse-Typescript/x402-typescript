@@ -172,6 +172,8 @@ export interface Mechanism {
   validatePaymentBinding?(payment: PaymentPayload, requirements: PaymentRequirements): void;
   /** Resource servers call this before anything else happens. It refuses payloads that only the server may send to the facilitator. */
   validateClientPayload?(payload: JsonObject): void;
+  /** Turn a facilitator quote into terms for a second request. Return undefined for an unrelated settlement. */
+  resolveQuote?(requirements: PaymentRequirements, payment: PaymentPayload, settlement: Settlement): PaymentRequirements | undefined;
   prepareRequired?(requirements: PaymentRequirements): Promise<PaymentRequirements>;
   /** True when create only prepares a payload or reports every submission through reportSubmission. */
   tracksSubmission?: boolean;

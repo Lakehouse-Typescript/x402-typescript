@@ -1,7 +1,7 @@
 import { ChargedOperationError, PaymentError } from "./errors.js";
 import { withoutBatchCorrection } from "./corrections.js";
 import { boundPayment } from "./facilitator.js";
-import { applyNearIntentsQuote, isNearIntents, matchesNearIntents } from "./near-intents.js";
+import { isNearIntents, matchesNearIntents } from "./near-intents.js";
 import { matchesDynamicRequirements, withDynamicRequirements } from "./dynamic.js";
 import { LegacyNetworks, toLegacyRequired } from "./legacy.js";
 import { MechanismRegistry } from "./registry.js";
@@ -203,12 +203,12 @@ export class ResourceServer {
       verification = verified;
     } else {
       first = await settle(context.flow === "escrow" ? "deposit" : "charge");
-      if (isNearIntents(requirements) && payment.payload.type === "quote" && first.errorReason === "requirements_unresolved") {
+      if (!first.success && mechanism.resolveQuote) {
         try {
-          const quoted = applyNearIntentsQuote(requirements, first);
-          return { status: "required", required: this.required({ ...required,
+          const quoted = mechanism.resolveQuote(requirements, payment, first);
+          if (quoted) return { status: "required", required: this.required({ ...required,
             accepts: required.accepts.map((item) => item === requirements ? quoted : item),
-          }, version, "requirements_unresolved"), retry: true };
+          }, version, first.errorReason ?? "requirements_unresolved"), retry: true };
         } catch (error) {
           if (!(error instanceof PaymentError)) throw error;
           return ask(error.code);

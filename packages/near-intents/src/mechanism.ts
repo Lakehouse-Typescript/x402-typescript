@@ -1,5 +1,5 @@
 import {
-  PaymentError, canonical, isAtomicAmount, isNearIntents, isNetwork, isObject, matchesNearIntents, proofBinding,
+  PaymentError, applyNearIntentsQuote, canonical, isAtomicAmount, isNearIntents, isNetwork, isObject, matchesNearIntents, proofBinding,
 } from "x402-typescript-core";
 import type {
   CreateContext, JsonObject, Mechanism, Network, PaymentRequirements, ProofNetwork, ProofStore, SettleContext,
@@ -321,6 +321,11 @@ export function nearIntents(options: NearIntentsOptions): Mechanism {
     } },
     tracksSubmission: true,
     create,
+    resolveQuote(requirements, payment, settlement) {
+      if (!isNearIntents(requirements) || payment.payload.type !== "quote" ||
+          settlement.errorReason !== "requirements_unresolved") return undefined;
+      return applyNearIntentsQuote(requirements, settlement);
+    },
     async settle(context) {
       const resource = resourceUrl(context.payment.resource?.url);
       if (context.payment.payload.type === "quote") return quote(context, resource);
